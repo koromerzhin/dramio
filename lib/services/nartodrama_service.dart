@@ -209,7 +209,6 @@ async function runChunk(startEp, endEp, total) {
         if (completer.isCompleted) return;
 
         final js = '''
-(async function(slug, lang) {
   try { if (window.Swal) window.Swal.close(); } catch (e) {}
   document.querySelectorAll('.swal2-container').forEach(e => e.remove());
   const html = document.documentElement.outerHTML;
@@ -237,18 +236,18 @@ async function runChunk(startEp, endEp, total) {
     await new Promise(r => setTimeout(r, 150));
   }
   return JSON.stringify({total: total, results: results});
-})(${jsonEncode(slug)}, ${jsonEncode(lang)});
 ''';
 
         try {
-          final raw = await controller.evaluateJavascript(source: js);
+          final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'slug': slug, 'lang': lang});
+          final raw = res?.value;
           final decoded = raw is String ? jsonDecode(raw) : raw;
           if (decoded is Map && decoded['error'] != null) {
             completer.completeError(Exception(decoded['error'].toString()));
             return;
           }
           if (decoded is! Map) {
-            completer.completeError(Exception('Extraction invalide (pas un objet)'));
+            completer.completeError(Exception('Extraction invalide (pas un objet): $raw'));
             return;
           }
           final results = decoded['results'];
