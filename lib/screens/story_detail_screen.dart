@@ -13,9 +13,10 @@ import '../services/watched_service.dart';
 import 'player_screen.dart';
 
 class StoryDetailScreen extends StatefulWidget {
-  const StoryDetailScreen({super.key, required this.story});
+  const StoryDetailScreen({super.key, required this.story, this.onClose});
 
   final Story story;
+  final VoidCallback? onClose;
 
   @override
   State<StoryDetailScreen> createState() => _StoryDetailScreenState();
@@ -151,6 +152,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: widget.onClose != null
+            ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: widget.onClose)
+            : null,
         title: Text(_story.title),
         actions: [
           IconButton(

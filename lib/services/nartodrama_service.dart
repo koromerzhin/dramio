@@ -745,7 +745,6 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
         await Future.delayed(const Duration(seconds: 6));
         if (completer.isCompleted) return;
         final js = '''
-        (async function(q) {
           const origin = 'https://nartodrama.com';
           function abs(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return origin+u; return u; }
           const searchUrl = origin + '/search?q=' + encodeURIComponent(q) + '&limit=50&lang=fr-FR';
@@ -753,12 +752,16 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
           const data = await r.json();
           const items = (data && Array.isArray(data.items)) ? data.items : [];
           return JSON.stringify(items.map(e => ({ title: e.title||'', image: abs(e.poster_url||''), url: abs(e.url||''), description: e.description||'', tags: Array.isArray(e.tags)?e.tags:[] })));
-        })(${jsonEncode(query)});
         ''';
         try {
-          final raw = await controller.evaluateJavascript(source: js);
+          final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'q': query});
+          final raw = res?.value;
           final decoded = raw is String ? jsonDecode(raw) : raw;
-          final list = (decoded as List).map((e) => Story(
+          if (decoded is! List) {
+            completer.completeError(Exception('Recherche invalide'));
+            return;
+          }
+          final list = decoded.map((e) => Story(
             title: e['title'] as String,
             imageUrl: e['image'] as String,
             url: e['url'] as String,
