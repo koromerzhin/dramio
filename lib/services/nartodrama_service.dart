@@ -410,4 +410,167 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       await headless.dispose();
     }
   }
+
+  // ---------- Détail d'une histoire (description + tags) ----------
+  static Future<Story> fetchStoryDetail(String url) async {
+    if (!kIsWeb && Platform.isLinux) {
+      return _fetchStoryDetailWithNode(url);
+    }
+    return _fetchStoryDetailWithWebView(url);
+  }
+
+  static Future<Story> _fetchStoryDetailWithNode(String url) async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_detail_');
+    final scriptPath = '${tmp.path}/detail.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+const inputUrl = process.argv[2];
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(5000);
+  const html = await page.content();
+  let title = null, description = null, image = null;
+  const ldRegex = /<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/gs;
+  let m;
+  while ((m = ldRegex.exec(html)) !== null) {
+    try {
+      const d = JSON.parse(m[1]);
+      if (d && d['@type']==='TVSeries') {
+        title = (d.name || title || '').replace(' - Streaming gratuit', '').trim();
+        description = d.description || description;
+        image = d.image || image;
+      }
+    } catch(e){}
+  }
+  const md = html.match(/class="movie-desc"[^>]*>([\s\S]*?)<\/div>/);
+  if (md && md[1].trim()) description = md[1].replace(/<[^>]+>/g,'').trim();
+  const tags = [];
+  const tagRe = /class="movie-tag-pill"[^>]*>([^<]*)/g;
+  let tm;
+  while ((tm = tagRe.exec(html)) !== null) {
+    const t = tm[1].replace(/^#/, '').trim();
+    if (t && !tags.includes(t)) tags.push(t);
+  }
+  if (!title) {
+    const t = html.match(/<title>([^<]*)<\/title>/);
+    if (t) title = t[1].replace(' - Streaming gratuit','').trim();
+  }
+  if (image && image.startsWith('/')) image = origin + image;
+  if (!image) image = '';
+  console.log(JSON.stringify({ title: title || '', image, url: inputUrl, description: description || '', tags }));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(
+      node,
+      [scriptPath, url],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) {
+      throw Exception('Détail échoué: ${result.stderr}');
+    }
+    final decoded = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+    return Story(
+      title: decoded['title'] as String,
+      imageUrl: decoded['image'] as String,
+      url: decoded['url'] as String,
+      description: (decoded['description'] as String?)?.isEmpty == true ? null : decoded['description'] as String?,
+      tags: (decoded['tags'] as List).cast<String>(),
+    );
+  }
+
+  static Future<Story> _fetchStoryDetailWithWebView(String url) async {
+    final completer = Completer<Story>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri(url)),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        userAgent:
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      ),
+      onLoadStop: (controller, u) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 5));
+        if (completer.isCompleted) return;
+        final js = r'''
+(function() {
+  function abs(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return 'https://nartodrama.com'+u; return u; }
+  let title=null, description=null, image=null;
+  document.querySelectorAll('script[type="application/ld+json"]').forEach(s=>{
+    try {
+      const d=JSON.parse(s.textContent);
+      if(d && d['@type']==='TVSeries'){
+        title=(d.name||title||'').replace(' - Streaming gratuit','').trim();
+        description=d.description||description;
+        image=d.image||image;
+      }
+    } catch(e){}
+  });
+  const md=document.querySelector('.movie-desc');
+  if(md && md.textContent.trim()) description=md.textContent.trim();
+  const tags=Array.from(document.querySelectorAll('.movie-tag-pill')).map(e=>e.textContent.replace(/^#/,'').trim()).filter(Boolean);
+  if(!title){ const t=document.querySelector('title'); if(t) title=t.textContent.replace(' - Streaming gratuit','').trim(); }
+  if(image && image.startsWith('/')) image=abs(image);
+  return JSON.stringify({title:title||'', image:image||'', url: location.href, description:description||'', tags:tags});
+})();
+''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final m = decoded as Map<String, dynamic>;
+          completer.complete(Story(
+            title: m['title'] as String,
+            imageUrl: m['image'] as String,
+            url: m['url'] as String,
+            description: (m['description'] as String?)?.isEmpty == true ? null : m['description'] as String?,
+            tags: (m['tags'] as List).cast<String>(),
+          ));
+        } catch (e) {
+          completer.completeError(e);
+        }
+      },
+      onReceivedError: (controller, request, error) {
+        if (!completer.isCompleted) {
+          completer.completeError(Exception('WebView error: ${error.description}'));
+        }
+      },
+    );
+    await headless.run();
+    try {
+      return await completer.future.timeout(const Duration(minutes: 2));
+    } finally {
+      await headless.dispose();
+    }
+  }
 }

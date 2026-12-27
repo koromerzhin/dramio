@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import 'episodes_screen.dart';
+import 'story_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -19,7 +20,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _error;
   List<String> _recent = [];
   List<Story> _stories = [];
-  int? _openingIndex;
+
 
   @override
   void initState() {
@@ -49,40 +50,42 @@ class _HomeScreenState extends State<HomeScreen> {
       final stories = await NartodramaService.fetchStories();
       if (!mounted) return;
       setState(() => _stories = stories);
+      _enrichStories();
     } catch (e) {
       if (mounted) { setState(() => _error = e.toString()); }
     } finally {
-      if (mounted) setState(() => _loadingStories = false);
+      if (mounted) { setState(() => _loadingStories = false); }
     }
   }
 
-  Future<void> _openStory(int index) async {
-    final story = _stories[index];
-    setState(() {
-      _openingIndex = index;
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final episodes = await NartodramaService.extract(story.url);
+  Future<void> _enrichStories() async {
+    const concurrency = 3;
+    for (var i = 0; i < _stories.length; i += concurrency) {
       if (!mounted) return;
-      await _saveRecent(story.url);
-      if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => EpisodesScreen(seriesUrl: story.url, episodes: episodes),
-        ),
-      );
-    } catch (e) {
-      if (mounted) { setState(() => _error = e.toString()); }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-          _openingIndex = null;
-        });
-      }
+      final end = (i + concurrency).clamp(0, _stories.length);
+      await Future.wait(List.generate(end - i, (k) {
+        final idx = i + k;
+        return () async {
+          try {
+            final detail = await NartodramaService.fetchStoryDetail(_stories[idx].url);
+            if (!mounted) return;
+            setState(() {
+              _stories[idx] = _stories[idx].copyWith(description: detail.description, tags: detail.tags);
+            });
+          } catch (_) {}
+        }();
+      }));
     }
+  }
+
+  void _openStory(int index) {
+    final story = _stories[index];
+    _saveRecent(story.url);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => StoryDetailScreen(story: story),
+      ),
+    );
   }
 
   Future<void> _fetch() async {
@@ -136,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(height: 8),
             FilledButton(
               onPressed: _loading ? null : _fetch,
-              child: _loading && _openingIndex == null
+              child: _loading
                   ? const SizedBox(
                       height: 20,
                       width: 20,
@@ -160,7 +163,6 @@ class _HomeScreenState extends State<HomeScreen> {
                           itemCount: _stories.length,
                           itemBuilder: (ctx, i) {
                             final s = _stories[i];
-                            final opening = _openingIndex == i;
                             return Card(
                               child: ListTile(
                                 leading: ClipRRect(
@@ -192,19 +194,21 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                 ),
                                 title: Text(s.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                                subtitle: Text(
-                                  s.description ?? '',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                trailing: opening
-                                    ? const SizedBox(
-                                        width: 20,
-                                        height: 20,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
-                                      )
-                                    : const Icon(Icons.play_arrow),
-                                onTap: _loading ? null : () => _openStory(i),
+                                subtitle: s.tags.isEmpty
+                                    ? null
+                                    : Wrap(
+                                        spacing: 4,
+                                        runSpacing: 4,
+                                        children: s.tags
+                                            .map((t) => Chip(
+                                                  label: Text(t, style: const TextStyle(fontSize: 11)),
+                                                  visualDensity: VisualDensity.compact,
+                                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                ))
+                                            .toList(),
+                                      ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => _openStory(i),
                               ),
                             );
                           },
