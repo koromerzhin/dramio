@@ -26,7 +26,7 @@ class FavoritesService {
 
   static Future<void> add(Story story) async {
     final list = await load();
-    if (list.any((s) => s.url == story.url)) return;
+    list.removeWhere((s) => s.url == story.url);
     list.insert(0, story);
     await _save(list);
   }

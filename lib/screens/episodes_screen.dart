@@ -25,7 +25,7 @@ class EpisodesScreen extends StatelessWidget {
                   trailing: const Icon(Icons.play_arrow),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => PlayerScreen(episode: ep, playlist: episodes),
+                      builder: (_) => PlayerScreen(episode: ep, playlist: episodes, seriesUrl: seriesUrl),
                     ),
                   ),
                 );

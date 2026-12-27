@@ -3,12 +3,14 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models/episode.dart';
+import '../services/progress_service.dart';
 import '../services/watched_service.dart';
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.episode, required this.playlist});
+  const PlayerScreen({super.key, required this.episode, required this.playlist, this.seriesUrl});
 
   final Episode episode;
   final List<Episode> playlist;
+  final String? seriesUrl;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -36,13 +38,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
     setState(() => _loading = true);
     try {
       await _player.open(Media(_current.url));
+      if (widget.seriesUrl != null) {
+        final p = await ProgressService.load(widget.seriesUrl!);
+        if (p != null && p['episode'] == _current.number && (p['position'] ?? 0) > 0) {
+          await _player.seek(Duration(seconds: p['position']!));
+        }
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
+  Future<void> _saveProgress() async {
+    if (widget.seriesUrl == null) return;
+    await ProgressService.save(
+      widget.seriesUrl!,
+      _current.number,
+      _player.state.position.inSeconds,
+    );
+  }
+
   void _prev() {
     if (_index > 0) {
+      _saveProgress();
       setState(() => _index--);
       _openCurrent();
     }
@@ -50,6 +68,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _next() {
     if (_index < widget.playlist.length - 1) {
+      _saveProgress();
       setState(() => _index++);
       _openCurrent();
     }
@@ -57,6 +76,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _saveProgress();
     _player.dispose();
     super.dispose();
   }

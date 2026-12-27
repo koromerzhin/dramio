@@ -1,9 +1,14 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/episode.dart';
 import '../models/story.dart';
+import '../services/episode_cache_service.dart';
 import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
+import '../services/progress_service.dart';
 import '../services/watched_service.dart';
 import 'player_screen.dart';
 
@@ -25,6 +30,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   int _episodeTotal = 0;
   bool _isFavorite = false;
   Set<String> _watched = const {};
+  Map<String, int>? _progress;
   String? _error;
 
   @override
@@ -33,6 +39,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     _story = widget.story;
     _loadFavorite();
     _loadWatched();
+    _loadProgress();
+    _loadCachedEpisodes();
     if (_story.description == null || _story.tags.isEmpty || _story.episodeCount == null) {
       _loadDetail();
     }
@@ -41,6 +49,39 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   Future<void> _loadWatched() async {
     final set = await WatchedService.load();
     if (mounted) setState(() => _watched = set);
+  }
+
+  Future<void> _loadProgress() async {
+    final p = await ProgressService.load(_story.url);
+    if (mounted) setState(() => _progress = p);
+  }
+
+  Future<void> _loadCachedEpisodes() async {
+    final cached = await EpisodeCacheService.load(_story.url);
+    if (cached != null && cached.isNotEmpty && mounted) {
+      setState(() => _episodes = cached);
+    }
+  }
+
+  Future<void> _exportM3u({bool silent = false}) async {
+    if (_episodes.isEmpty) {
+      await _loadEpisodes();
+    }
+    if (_episodes.isEmpty) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final safe = _story.title.replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '_');
+    final file = File('${dir.path}/$safe.m3u');
+    final buf = StringBuffer('#EXTM3U\n');
+    for (final ep in _episodes) {
+      buf.writeln('#EXTINF:-1,${_story.title} - ${ep.title}');
+      buf.writeln(ep.url);
+    }
+    await file.writeAsString(buf.toString());
+    if (!silent && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('M3U créé : ${file.path}')),
+      );
+    }
   }
 
   Future<void> _loadFavorite() async {
@@ -53,6 +94,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       await FavoritesService.remove(_story.url);
     } else {
       await FavoritesService.add(_story);
+      if (_episodes.isEmpty) await _loadEpisodes();
+      if (_episodes.isNotEmpty) await _exportM3u(silent: true);
     }
     if (mounted) setState(() => _isFavorite = !_isFavorite);
   }
@@ -64,6 +107,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       if (!mounted) return;
       setState(() => _story = detail);
       _loadFavorite();
+      if (_isFavorite) await FavoritesService.add(detail);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -72,6 +116,12 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   }
 
   Future<void> _loadEpisodes() async {
+    final cached = await EpisodeCacheService.load(_story.url);
+    if (cached != null && cached.isNotEmpty) {
+      if (mounted) setState(() => _episodes = cached);
+      if (_isFavorite) await _exportM3u(silent: true);
+      return;
+    }
     setState(() {
       _loadingEpisodes = true;
       _error = null;
@@ -87,7 +137,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       });
       if (!mounted) return;
       setState(() => _episodes = episodes);
+      await EpisodeCacheService.save(_story.url, episodes);
       _loadWatched();
+      if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -176,9 +228,28 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                 label: Text(_story.episodeCount != null
                     ? 'Charger les épisodes (${_story.episodeCount})'
                     : 'Charger les épisodes'),
-              )
-            else if (_episodes.isNotEmpty) ...[
-              Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
+              ),
+            if (_progress != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Reprendre : épisode ${_progress!['episode']}'
+                '${_progress!['position']! > 0 ? ' (${_progress!['position']}s)' : ''}',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ],
+            if (_episodes.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: () => _exportM3u(),
+                    icon: const Icon(Icons.playlist_play, size: 18),
+                    label: const Text('M3U'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 8),
               ListView.separated(
                 shrinkWrap: true,
@@ -210,10 +281,13 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                         setState(() => _watched = {..._watched, ep.url});
                         await navigator.push(
                           MaterialPageRoute(
-                            builder: (_) => PlayerScreen(episode: ep, playlist: _episodes),
+                            builder: (_) => PlayerScreen(episode: ep, playlist: _episodes, seriesUrl: _story.url),
                           ),
                         );
-                        if (mounted) _loadWatched();
+                        if (mounted) {
+                          _loadWatched();
+                          _loadProgress();
+                        }
                       },
                     ),
                     onTap: () async {
@@ -223,10 +297,13 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                       setState(() => _watched = {..._watched, ep.url});
                       await navigator.push(
                         MaterialPageRoute(
-                          builder: (_) => PlayerScreen(episode: ep, playlist: _episodes),
+                          builder: (_) => PlayerScreen(episode: ep, playlist: _episodes, seriesUrl: _story.url),
                         ),
                       );
-                      if (mounted) _loadWatched();
+                      if (mounted) {
+                        _loadWatched();
+                        _loadProgress();
+                      }
                     },
                   );
                 },
