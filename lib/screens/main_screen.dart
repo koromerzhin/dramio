@@ -38,9 +38,13 @@ class _MainScreenState extends State<MainScreen> {
                 ],
               ),
               if (story != null)
-                StoryDetailScreen(
-                  story: story,
-                  onClose: () => selectedStoryNotifier.value = null,
+                PopScope(
+                  canPop: false,
+                  onPopInvokedWithResult: (_, _) => selectedStoryNotifier.value = null,
+                  child: StoryDetailScreen(
+                    story: story,
+                    onClose: () => selectedStoryNotifier.value = null,
+                  ),
                 ),
             ],
           ),

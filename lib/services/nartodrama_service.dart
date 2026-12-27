@@ -253,7 +253,7 @@ async function runChunk(startEp, endEp, total) {
           }
           final results = decoded['results'];
           if (results is! List) {
-            completer.completeError(Exception('Extraction vide (pas de résultats)'));
+            completer.completeError(Exception('Extraction vide (pas de résultats): $decoded'));
             return;
           }
           final list = results
