@@ -1,14 +1,76 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../models/episode.dart';
 
 class NartodramaService {
-  /// Extrait les play_url de tous les épisodes d'une série nartodrama.
-  /// [seriesUrl] : URL du type https://nartodrama.com/detail/watch/{slug}[/{ep}][?lang=fr-FR]
   static Future<List<Episode>> extract(String seriesUrl) async {
+    if (!kIsWeb && Platform.isLinux) {
+      return _extractWithNode(seriesUrl);
+    }
+    return _extractWithWebView(seriesUrl);
+  }
+
+  // ---------- Linux : sous-processus Node (Playwright) ----------
+  static Future<List<Episode>> _extractWithNode(String seriesUrl) async {
+    final tmp = await getTemporaryDirectory();
+    final scriptPath = p.join(tmp.path, 'extract-m3u.js');
+    final outPath = p.join(tmp.path, 'showdrama.m3u');
+
+    final data = await rootBundle.loadString('extract-m3u.js');
+    await File(scriptPath).writeAsString(data);
+
+    final node = await _findNode();
+    final result = await Process.run(node, [scriptPath, seriesUrl, outPath]);
+    if (result.exitCode != 0) {
+      throw Exception('Extraction échouée: ${result.stderr}');
+    }
+    final file = File(outPath);
+    if (!await file.exists()) {
+      throw Exception('Fichier M3U non généré');
+    }
+    return _parseM3u(await file.readAsString());
+  }
+
+  static Future<String> _findNode() async {
+    for (final cand in ['node', '/usr/bin/node', '/usr/local/bin/node']) {
+      try {
+        final r = await Process.run(cand, ['--version']);
+        if (r.exitCode == 0) return cand;
+      } catch (_) {}
+    }
+    throw Exception('Node.js introuvable');
+  }
+
+  static List<Episode> _parseM3u(String content) {
+    final episodes = <Episode>[];
+    final lines = content.split('\n');
+    int? pending;
+    for (final raw in lines) {
+      final line = raw.trim();
+      if (line.startsWith('#EXTINF')) {
+        final m = RegExp(r'Episode\s+(\d+)').firstMatch(line);
+        pending = m != null ? int.tryParse(m.group(1)!) : null;
+        continue;
+      }
+      if (line.isEmpty || line.startsWith('#')) continue;
+      if (pending != null) {
+        episodes.add(Episode(number: pending, url: line));
+        pending = null;
+      }
+    }
+    return episodes;
+  }
+
+  // ---------- Autres plateformes : WebView ----------
+  static Future<List<Episode>> _extractWithWebView(String seriesUrl) async {
     final uri = Uri.parse(seriesUrl);
     final m = RegExp(r'/detail/watch/([^/]+)').firstMatch(uri.path);
     if (m == null) {
@@ -31,7 +93,6 @@ class NartodramaService {
       ),
       onLoadStop: (controller, url) async {
         if (completer.isCompleted) return;
-        // laisse Cloudflare + page se charger
         await Future.delayed(const Duration(seconds: 6));
         if (completer.isCompleted) return;
 
@@ -72,6 +133,10 @@ class NartodramaService {
           final decoded = raw is String ? jsonDecode(raw) : raw;
           if (decoded is Map && decoded['error'] != null) {
             completer.completeError(Exception(decoded['error'].toString()));
+            return;
+          }
+          if (decoded == null) {
+            completer.completeError(Exception('Extraction vide (null)'));
             return;
           }
           final list = (decoded['results'] as List)
