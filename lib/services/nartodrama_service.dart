@@ -247,12 +247,12 @@ async function runChunk(startEp, endEp, total) {
             return;
           }
           if (decoded is! Map) {
-            completer.completeError(Exception('Extraction invalide (pas un objet): $raw'));
+            completer.completeError(Exception('Extraction invalide (pas un objet): res.error=${res?.error}; raw=$raw'));
             return;
           }
           final results = decoded['results'];
           if (results is! List) {
-            completer.completeError(Exception('Extraction vide (pas de résultats): $decoded'));
+            completer.completeError(Exception('Extraction vide (pas de résultats): res.error=${res?.error}; decoded=$decoded'));
             return;
           }
           final list = results
