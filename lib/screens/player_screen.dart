@@ -18,6 +18,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   late final Player _player;
   late final VideoController _controller;
   late int _index;
+  bool _loading = false;
 
   @override
   void initState() {
@@ -32,7 +33,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Episode get _current => widget.playlist[_index];
 
   Future<void> _openCurrent() async {
-    await _player.open(Media(_current.url));
+    setState(() => _loading = true);
+    try {
+      await _player.open(Media(_current.url));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   void _prev() {
@@ -62,7 +68,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: Column(
         children: [
           Expanded(
-            child: Center(child: Video(controller: _controller, fill: Colors.black)),
+            child: Stack(
+              children: [
+                Center(child: Video(controller: _controller, fill: Colors.black)),
+                if (_loading)
+                  const Center(child: CircularProgressIndicator()),
+              ],
+            ),
           ),
           Padding(
             padding: const EdgeInsets.all(8),
