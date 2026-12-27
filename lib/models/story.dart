@@ -13,10 +13,10 @@ class Story {
   final String? description;
   final List<String> tags;
 
-  Story copyWith({String? description, List<String>? tags}) => Story(
-        title: title,
-        imageUrl: imageUrl,
-        url: url,
+  Story copyWith({String? title, String? imageUrl, String? url, String? description, List<String>? tags}) => Story(
+        title: title ?? this.title,
+        imageUrl: imageUrl ?? this.imageUrl,
+        url: url ?? this.url,
         description: description ?? this.description,
         tags: tags ?? this.tags,
       );

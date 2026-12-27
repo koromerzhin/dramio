@@ -50,7 +50,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     try {
       final detail = await NartodramaService.fetchStoryDetail(_story.url);
       if (!mounted) return;
-      setState(() => _story = _story.copyWith(description: detail.description, tags: detail.tags));
+      setState(() => _story = detail);
+      _loadFavorite();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {

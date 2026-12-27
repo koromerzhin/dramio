@@ -9,11 +9,28 @@ import '../models/episode.dart';
 import '../models/story.dart';
 
 class NartodramaService {
-  static Future<List<Episode>> extract(String seriesUrl) async {
-    if (!kIsWeb && Platform.isLinux) {
-      return _extractWithNodeRuntime(seriesUrl);
+  // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
+  // l'URL finale contenant le slug d'épisodes.
+  static Future<String> resolveUrl(String url) async {
+    if (url.contains('/detail/watch/')) return url;
+    try {
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      await res.drain();
+      client.close();
+      return res.redirects.isNotEmpty ? res.redirects.last.location.toString() : url;
+    } catch (_) {
+      return url;
     }
-    return _extractWithWebView(seriesUrl);
+  }
+
+  static Future<List<Episode>> extract(String seriesUrl) async {
+    final resolved = await resolveUrl(seriesUrl);
+    if (!kIsWeb && Platform.isLinux) {
+      return _extractWithNodeRuntime(resolved);
+    }
+    return _extractWithWebView(resolved);
   }
 
   // ---------- Linux : extraction via Playwright (runtime Node) ----------
@@ -413,10 +430,11 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
 
   // ---------- Détail d'une histoire (description + tags) ----------
   static Future<Story> fetchStoryDetail(String url) async {
+    final resolved = await resolveUrl(url);
     if (!kIsWeb && Platform.isLinux) {
-      return _fetchStoryDetailWithNode(url);
+      return _fetchStoryDetailWithNode(resolved);
     }
-    return _fetchStoryDetailWithWebView(url);
+    return _fetchStoryDetailWithWebView(resolved);
   }
 
   static Future<Story> _fetchStoryDetailWithNode(String url) async {
@@ -450,6 +468,7 @@ const inputUrl = process.argv[2];
   const page = await context.newPage();
   await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForTimeout(5000);
+  const finalUrl = page.url();
   const html = await page.content();
   let title = null, description = null, image = null;
   const ldRegex = /<script[^>]*type="application\/ld\+json"[^>]*>(.*?)<\/script>/gs;
@@ -479,7 +498,7 @@ const inputUrl = process.argv[2];
   }
   if (image && image.startsWith('/')) image = origin + image;
   if (!image) image = '';
-  console.log(JSON.stringify({ title: title || '', image, url: inputUrl, description: description || '', tags }));
+  console.log(JSON.stringify({ title: title || '', image, url: finalUrl || inputUrl, description: description || '', tags }));
   await browser.close();
 })();
 ''';
@@ -572,5 +591,677 @@ const inputUrl = process.argv[2];
     } finally {
       await headless.dispose();
     }
+  }
+
+  // ---------- Recherche texte ----------
+  static Future<List<Story>> searchStories(String query) async {
+    if (query.trim().isEmpty) return [];
+    if (!kIsWeb && Platform.isLinux) return _searchStoriesWithNode(query);
+    return _searchStoriesWithWebView(query);
+  }
+
+  static Future<List<Story>> _searchStoriesWithNode(String query) async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_search_');
+    final scriptPath = '${tmp.path}/search.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+const query = process.argv[2];
+function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.startsWith('/')) return origin + u; return u; }
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const searchUrl = origin + '/search?q=' + encodeURIComponent(query) + '&limit=50&lang=fr-FR';
+  const data = await page.evaluate(async (u) => {
+    const r = await fetch(u, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+    return r.json();
+  }, searchUrl);
+  const items = (data && Array.isArray(data.items)) ? data.items : [];
+  const out = items.map(e => ({
+    title: e.title || '',
+    image: abs(e.poster_url || ''),
+    url: abs(e.url || ''),
+    description: e.description || '',
+    tags: Array.isArray(e.tags) ? e.tags : [],
+  }));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(
+      node,
+      [scriptPath, query],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) throw Exception('Recherche échouée: ${result.stderr}');
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded.map((e) => Story(
+      title: e['title'] as String,
+      imageUrl: e['image'] as String,
+      url: e['url'] as String,
+      description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+      tags: (e['tags'] as List).cast<String>(),
+    )).toList();
+  }
+
+  static Future<List<Story>> _searchStoriesWithWebView(String query) async {
+    final completer = Completer<List<Story>>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      onLoadStop: (controller, url) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 6));
+        if (completer.isCompleted) return;
+        final js = '''
+        (async function(q) {
+          const origin = 'https://nartodrama.com';
+          function abs(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return origin+u; return u; }
+          const searchUrl = origin + '/search?q=' + encodeURIComponent(q) + '&limit=50&lang=fr-FR';
+          const r = await fetch(searchUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+          const data = await r.json();
+          const items = (data && Array.isArray(data.items)) ? data.items : [];
+          return JSON.stringify(items.map(e => ({ title: e.title||'', image: abs(e.poster_url||''), url: abs(e.url||''), description: e.description||'', tags: Array.isArray(e.tags)?e.tags:[] })));
+        })(${jsonEncode(query)});
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final list = (decoded as List).map((e) => Story(
+            title: e['title'] as String,
+            imageUrl: e['image'] as String,
+            url: e['url'] as String,
+            description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+            tags: (e['tags'] as List).cast<String>(),
+          )).toList();
+          completer.complete(list);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(minutes: 2)); }
+    finally { await headless.dispose(); }
+  }
+
+  // ---------- Tags ----------
+  static Future<List<Map<String, String>>> fetchTags() async {
+    if (!kIsWeb && Platform.isLinux) return _fetchTagsWithNode();
+    return _fetchTagsWithWebView();
+  }
+
+  static Future<List<Map<String, String>>> _fetchTagsWithNode() async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_tags_');
+    final scriptPath = '${tmp.path}/tags.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(origin + '/tags?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const out = await page.evaluate(() => {
+    const seen = new Set();
+    const arr = [];
+    document.querySelectorAll('a[href*="/tag/"]').forEach(a => {
+      const m = a.href.match(/\/tag\/([^?]+)/);
+      if (!m) return;
+      const slug = decodeURIComponent(m[1]);
+      if (seen.has(slug)) return;
+      seen.add(slug);
+      arr.push({ slug, label: a.textContent.trim() });
+    });
+    return arr;
+  });
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(node, [scriptPath], environment: {
+      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
+    });
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) throw Exception('Tags échoué: ${result.stderr}');
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded.map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+  }
+
+  static Future<List<Map<String, String>>> _fetchTagsWithWebView() async {
+    final completer = Completer<List<Map<String, String>>>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/tags?lang=fr-FR')),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      onLoadStop: (controller, url) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 6));
+        if (completer.isCompleted) return;
+        final js = r'''
+        (function() {
+          const seen = new Set();
+          const arr = [];
+          document.querySelectorAll('a[href*="/tag/"]').forEach(a => {
+            const m = a.href.match(/\/tag\/([^?]+)/);
+            if (!m) return;
+            const slug = decodeURIComponent(m[1]);
+            if (seen.has(slug)) return;
+            seen.add(slug);
+            arr.push({ slug: slug, label: a.textContent.trim() });
+          });
+          return JSON.stringify(arr);
+        })();
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final list = (decoded as List).map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+          completer.complete(list);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(minutes: 2)); }
+    finally { await headless.dispose(); }
+  }
+
+  // ---------- Genres ----------
+  static Future<List<Map<String, String>>> fetchGenres() async {
+    if (!kIsWeb && Platform.isLinux) return _fetchGenresWithNode();
+    return _fetchGenresWithWebView();
+  }
+
+  static Future<List<Map<String, String>>> _fetchGenresWithNode() async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_genres_');
+    final scriptPath = '${tmp.path}/genres.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(origin + '/genres?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const out = await page.evaluate(() => {
+    const seen = new Set();
+    const arr = [];
+    document.querySelectorAll('a[href*="/genre/"]').forEach(a => {
+      const m = a.href.match(/\/genre\/([^?]+)/);
+      if (!m) return;
+      const slug = decodeURIComponent(m[1]);
+      if (seen.has(slug)) return;
+      seen.add(slug);
+      arr.push({ slug, label: a.textContent.trim() });
+    });
+    return arr;
+  });
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(node, [scriptPath], environment: {
+      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
+    });
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) throw Exception('Genres échoué: ${result.stderr}');
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded.map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+  }
+
+  static Future<List<Map<String, String>>> _fetchGenresWithWebView() async {
+    final completer = Completer<List<Map<String, String>>>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/genres?lang=fr-FR')),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      onLoadStop: (controller, url) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 6));
+        if (completer.isCompleted) return;
+        final js = r'''
+        (function() {
+          const seen = new Set();
+          const arr = [];
+          document.querySelectorAll('a[href*="/genre/"]').forEach(a => {
+            const m = a.href.match(/\/genre\/([^?]+)/);
+            if (!m) return;
+            const slug = decodeURIComponent(m[1]);
+            if (seen.has(slug)) return;
+            seen.add(slug);
+            arr.push({ slug: slug, label: a.textContent.trim() });
+          });
+          return JSON.stringify(arr);
+        })();
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final list = (decoded as List).map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+          completer.complete(list);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(minutes: 2)); }
+    finally { await headless.dispose(); }
+  }
+
+  // ---------- Browse by tag / genre ----------
+  static Future<List<Story>> fetchByTag(String slug, {int page = 1}) async {
+    final url = 'https://nartodrama.com/tag/$slug?lang=fr-FR&page=$page';
+    if (!kIsWeb && Platform.isLinux) return _fetchListingWithNode(url);
+    return _fetchListingWithWebView(url);
+  }
+
+  static Future<List<Story>> fetchByGenre(String slug, {int page = 1}) async {
+    final url = 'https://nartodrama.com/genre/$slug?lang=fr-FR&page=$page';
+    if (!kIsWeb && Platform.isLinux) return _fetchListingWithNode(url);
+    return _fetchListingWithWebView(url);
+  }
+
+  static Future<List<Story>> _fetchListingWithNode(String url) async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_listing_');
+    final scriptPath = '${tmp.path}/listing.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+const inputUrl = process.argv[2];
+function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.startsWith('/')) return origin + u; return u; }
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const out = await page.evaluate(() => {
+    const items = [];
+    document.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+      try {
+        const d = JSON.parse(s.textContent);
+        if (d && d['@type']==='CollectionPage' && d.mainEntity && d.mainEntity.itemListElement) {
+          d.mainEntity.itemListElement.forEach(it => {
+            items.push({ title: it.name || '', image: it.image || '', url: it.url || '' });
+          });
+        }
+      } catch(e){}
+    });
+    return items;
+  });
+  const absd = out.map(e => ({ title: e.title, image: abs(e.image), url: abs(e.url) }));
+  console.log(JSON.stringify(absd));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(node, [scriptPath, url], environment: {
+      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
+    });
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) throw Exception('Listing échoué: ${result.stderr}');
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded.map((e) => Story(
+      title: e['title'] as String,
+      imageUrl: e['image'] as String,
+      url: e['url'] as String,
+      description: null,
+      tags: const [],
+    )).toList();
+  }
+
+  static Future<List<Story>> _fetchListingWithWebView(String url) async {
+    final completer = Completer<List<Story>>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri(url)),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      onLoadStop: (controller, u) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 6));
+        if (completer.isCompleted) return;
+        final js = r'''
+        (function() {
+          const origin = 'https://nartodrama.com';
+          function abs(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return origin+u; return u; }
+          const items = [];
+          document.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+            try {
+              const d = JSON.parse(s.textContent);
+              if (d && d['@type']==='CollectionPage' && d.mainEntity && d.mainEntity.itemListElement) {
+                d.mainEntity.itemListElement.forEach(it => {
+                  items.push({ title: it.name||'', image: abs(it.image||''), url: abs(it.url||'') });
+                });
+              }
+            } catch(e){}
+          });
+          return JSON.stringify(items);
+        })();
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final list = (decoded as List).map((e) => Story(
+            title: e['title'] as String,
+            imageUrl: e['image'] as String,
+            url: e['url'] as String,
+          )).toList();
+          completer.complete(list);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(minutes: 2)); }
+    finally { await headless.dispose(); }
+  }
+
+  // ---------- Providers ----------
+  static Future<List<Map<String, String>>> fetchProviders() async {
+    if (!kIsWeb && Platform.isLinux) return _fetchProvidersWithNode();
+    return _fetchProvidersWithWebView();
+  }
+
+  static Future<List<Map<String, String>>> _fetchProvidersWithNode() async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_providers_');
+    final scriptPath = '${tmp.path}/providers.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const data = await page.evaluate(async () => {
+    const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+    return r.json();
+  });
+  const providers = (data && Array.isArray(data.providers)) ? data.providers : [];
+  console.log(JSON.stringify(providers.map(p => ({ key: p.key, label: p.label }))));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(node, [scriptPath], environment: {
+      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
+    });
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) throw Exception('Fournisseurs échoué: ${result.stderr}');
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded.map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
+  }
+
+  static Future<List<Map<String, String>>> _fetchProvidersWithWebView() async {
+    final completer = Completer<List<Map<String, String>>>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      onLoadStop: (controller, url) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 6));
+        if (completer.isCompleted) return;
+        final js = r'''
+        (async function() {
+          const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+          const data = await r.json();
+          const providers = (data && Array.isArray(data.providers)) ? data.providers : [];
+          return JSON.stringify(providers.map(p => ({ key: p.key, label: p.label })));
+        })();
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final list = (decoded as List).map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
+          completer.complete(list);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(minutes: 2)); }
+    finally { await headless.dispose(); }
+  }
+
+  static Future<List<({String key, String label, List<Story> items})>> fetchProviderSections(String provider) async {
+    if (!kIsWeb && Platform.isLinux) return _fetchProviderSectionsWithNode(provider);
+    return _fetchProviderSectionsWithWebView(provider);
+  }
+
+  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithNode(String provider) async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_psections_');
+    final scriptPath = '${tmp.path}/psections.js';
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+const origin = 'https://nartodrama.com';
+const provider = process.argv[2];
+function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.startsWith('/')) return origin + u; return u; }
+(async () => {
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
+  const page = await context.newPage();
+  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  const data = await page.evaluate(async (prov) => {
+    const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=' + encodeURIComponent(prov), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+    return r.json();
+  }, provider);
+  const sections = (data && Array.isArray(data.sections)) ? data.sections : [];
+  const out = sections.map(s => ({
+    key: s.tab_key || '',
+    label: s.tab_label || '',
+    items: (Array.isArray(s.items) ? s.items : []).map(it => ({
+      title: it.title || '',
+      image: abs(it.poster_url || ''),
+      url: abs(it.watch_url || ''),
+      description: it.description || '',
+      tags: Array.isArray(it.tag_names) ? it.tag_names : [],
+    })),
+  }));
+  console.log(JSON.stringify(out));
+  await browser.close();
+})();
+''';
+    await File(scriptPath).writeAsString(script);
+    final node = await _findNode();
+    final result = await Process.run(node, [scriptPath, provider], environment: {
+      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
+    });
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    if (result.exitCode != 0) throw Exception('Sections échouées: ${result.stderr}');
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded.map((s) => (
+      key: s['key'] as String,
+      label: s['label'] as String,
+      items: (s['items'] as List).map((e) => Story(
+        title: e['title'] as String,
+        imageUrl: e['image'] as String,
+        url: e['url'] as String,
+        description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+        tags: (e['tags'] as List).cast<String>(),
+      )).toList(),
+    )).toList();
+  }
+
+  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithWebView(String provider) async {
+    final completer = Completer<List<({String key, String label, List<Story> items})>>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      onLoadStop: (controller, url) async {
+        if (completer.isCompleted) return;
+        await Future.delayed(const Duration(seconds: 6));
+        if (completer.isCompleted) return;
+        final js = '''
+        (async function(prov) {
+          const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=' + encodeURIComponent(prov), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+          const data = await r.json();
+          const sections = (data && Array.isArray(data.sections)) ? data.sections : [];
+          return JSON.stringify(sections.map(s => ({
+            key: s.tab_key || '',
+            label: s.tab_label || '',
+            items: (Array.isArray(s.items) ? s.items : []).map(it => ({
+              title: it.title || '',
+              image: (function(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return 'https://nartodrama.com'+u; return u; })(it.poster_url || ''),
+              url: (function(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return 'https://nartodrama.com'+u; return u; })(it.watch_url || ''),
+              description: it.description || '',
+              tags: Array.isArray(it.tag_names) ? it.tag_names : [],
+            })),
+          })));
+        })(${jsonEncode(provider)});
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          final list = (decoded as List).map((s) => (
+            key: s['key'] as String,
+            label: s['label'] as String,
+            items: (s['items'] as List).map((e) => Story(
+              title: e['title'] as String,
+              imageUrl: e['image'] as String,
+              url: e['url'] as String,
+              description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+              tags: (e['tags'] as List).cast<String>(),
+            )).toList(),
+          )).toList();
+          completer.complete(list);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(minutes: 2)); }
+    finally { await headless.dispose(); }
   }
 }
