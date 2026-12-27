@@ -147,6 +147,8 @@ class _HomeScreenState extends State<HomeScreen> {
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),
+              const SizedBox(height: 4),
+              TextButton(onPressed: _loadingStories ? null : _loadStories, child: const Text('Réessayer')),
             ],
             const SizedBox(height: 12),
             Expanded(
@@ -168,8 +170,25 @@ class _HomeScreenState extends State<HomeScreen> {
                                     width: 56,
                                     height: 80,
                                     fit: BoxFit.cover,
-                                    errorBuilder: (c, e, s) =>
-                                        const SizedBox(width: 56, height: 80),
+                                    loadingBuilder: (ctx, child, progress) {
+                                      if (progress == null) return child;
+                                      return const SizedBox(
+                                        width: 56,
+                                        height: 80,
+                                        child: Center(
+                                          child: SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(strokeWidth: 2),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    errorBuilder: (c, e, st) => const SizedBox(
+                                      width: 56,
+                                      height: 80,
+                                      child: Icon(Icons.broken_image_outlined),
+                                    ),
                                   ),
                                 ),
                                 title: Text(s.title, maxLines: 2, overflow: TextOverflow.ellipsis),
