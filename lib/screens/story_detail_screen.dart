@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/episode.dart';
 import '../models/story.dart';
 import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
-import 'episodes_screen.dart';
+import '../services/watched_service.dart';
+import 'player_screen.dart';
 
 class StoryDetailScreen extends StatefulWidget {
   const StoryDetailScreen({super.key, required this.story});
@@ -18,7 +20,11 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   late Story _story;
   bool _loadingDetail = false;
   bool _loadingEpisodes = false;
+  List<Episode> _episodes = const [];
+  int _episodeDone = 0;
+  int _episodeTotal = 0;
   bool _isFavorite = false;
+  Set<String> _watched = const {};
   String? _error;
 
   @override
@@ -26,9 +32,15 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     super.initState();
     _story = widget.story;
     _loadFavorite();
-    if (_story.description == null || _story.tags.isEmpty) {
+    _loadWatched();
+    if (_story.description == null || _story.tags.isEmpty || _story.episodeCount == null) {
       _loadDetail();
     }
+  }
+
+  Future<void> _loadWatched() async {
+    final set = await WatchedService.load();
+    if (mounted) setState(() => _watched = set);
   }
 
   Future<void> _loadFavorite() async {
@@ -59,19 +71,23 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
-  Future<void> _openEpisodes() async {
+  Future<void> _loadEpisodes() async {
     setState(() {
       _loadingEpisodes = true;
       _error = null;
     });
     try {
-      final episodes = await NartodramaService.extract(_story.url);
+      final episodes = await NartodramaService.extract(_story.url, onProgress: (done, total) {
+        if (mounted) {
+          setState(() {
+            _episodeDone = done;
+            _episodeTotal = total;
+          });
+        }
+      });
       if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => EpisodesScreen(seriesUrl: _story.url, episodes: episodes),
-        ),
-      );
+      setState(() => _episodes = episodes);
+      _loadWatched();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -128,22 +144,94 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
               const Center(child: CircularProgressIndicator())
             else if (_story.description != null)
               Text(_story.description!),
+            if (_story.episodeCount != null) ...[
+              const SizedBox(height: 8),
+              Text('${_story.episodeCount} épisodes',
+                  style: Theme.of(context).textTheme.titleMedium),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),
             ],
             const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _loadingEpisodes ? null : _openEpisodes,
-              icon: _loadingEpisodes
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.play_arrow),
-              label: const Text('Voir les épisodes'),
-            ),
+            if (_loadingEpisodes) ...[
+              if (_episodeTotal > 0)
+                LinearProgressIndicator(value: _episodeDone / _episodeTotal)
+              else
+                const LinearProgressIndicator(),
+              const SizedBox(height: 4),
+              Text(
+                _episodeTotal > 0
+                    ? '$_episodeDone / $_episodeTotal (${(_episodeDone * 100 ~/ _episodeTotal)}%)'
+                    : 'Récupération…',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_episodes.isEmpty && !_loadingEpisodes)
+              FilledButton.icon(
+                onPressed: _loadEpisodes,
+                icon: const Icon(Icons.download),
+                label: Text(_story.episodeCount != null
+                    ? 'Charger les épisodes (${_story.episodeCount})'
+                    : 'Charger les épisodes'),
+              )
+            else if (_episodes.isNotEmpty) ...[
+              Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _episodes.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (ctx, i) {
+                  final ep = _episodes[i];
+                  final watched = _watched.contains(ep.url);
+                  return ListTile(
+                    leading: watched
+                        ? const CircleAvatar(
+                            backgroundColor: Colors.green,
+                            child: Icon(Icons.check, color: Colors.white),
+                          )
+                        : CircleAvatar(child: Text('${ep.number}')),
+                    title: Text(ep.title,
+                        style: TextStyle(
+                          color: watched ? Colors.grey : null,
+                          decoration: watched ? TextDecoration.lineThrough : null,
+                        )),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.play_arrow),
+                      tooltip: 'Regarder',
+                      onPressed: () async {
+                        final navigator = Navigator.of(context);
+                        await WatchedService.markWatched(ep.url);
+                        if (!mounted) return;
+                        setState(() => _watched = {..._watched, ep.url});
+                        await navigator.push(
+                          MaterialPageRoute(
+                            builder: (_) => PlayerScreen(episode: ep, playlist: _episodes),
+                          ),
+                        );
+                        if (mounted) _loadWatched();
+                      },
+                    ),
+                    onTap: () async {
+                      final navigator = Navigator.of(context);
+                      await WatchedService.markWatched(ep.url);
+                      if (!mounted) return;
+                      setState(() => _watched = {..._watched, ep.url});
+                      await navigator.push(
+                        MaterialPageRoute(
+                          builder: (_) => PlayerScreen(episode: ep, playlist: _episodes),
+                        ),
+                      );
+                      if (mounted) _loadWatched();
+                    },
+                  );
+                },
+              ),
+            ],
           ],
         ),
       ),

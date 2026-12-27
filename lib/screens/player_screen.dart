@@ -3,7 +3,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models/episode.dart';
-
+import '../services/watched_service.dart';
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({super.key, required this.episode, required this.playlist});
 
@@ -27,8 +27,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_index < 0) _index = 0;
     _player = Player();
     _controller = VideoController(_player);
-    _openCurrent();
-  }
+    WatchedService.markWatched(widget.episode.url);
+    _openCurrent();  }
 
   Episode get _current => widget.playlist[_index];
 
