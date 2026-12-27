@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import 'episodes_screen.dart';
 
@@ -14,13 +15,17 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _controller = TextEditingController();
   bool _loading = false;
+  bool _loadingStories = true;
   String? _error;
   List<String> _recent = [];
+  List<Story> _stories = [];
+  int? _openingIndex;
 
   @override
   void initState() {
     super.initState();
     _loadRecent();
+    _loadStories();
   }
 
   Future<void> _loadRecent() async {
@@ -33,6 +38,51 @@ class _HomeScreenState extends State<HomeScreen> {
     final list = [url, ..._recent.where((u) => u != url)].take(10).toList();
     await prefs.setStringList('recent_urls', list);
     setState(() => _recent = list);
+  }
+
+  Future<void> _loadStories() async {
+    setState(() {
+      _loadingStories = true;
+      _error = null;
+    });
+    try {
+      final stories = await NartodramaService.fetchStories();
+      if (!mounted) return;
+      setState(() => _stories = stories);
+    } catch (e) {
+      if (mounted) { setState(() => _error = e.toString()); }
+    } finally {
+      if (mounted) setState(() => _loadingStories = false);
+    }
+  }
+
+  Future<void> _openStory(int index) async {
+    final story = _stories[index];
+    setState(() {
+      _openingIndex = index;
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final episodes = await NartodramaService.extract(story.url);
+      if (!mounted) return;
+      await _saveRecent(story.url);
+      if (!mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => EpisodesScreen(seriesUrl: story.url, episodes: episodes),
+        ),
+      );
+    } catch (e) {
+      if (mounted) { setState(() => _error = e.toString()); }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _openingIndex = null;
+        });
+      }
+    }
   }
 
   Future<void> _fetch() async {
@@ -53,7 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) { setState(() => _error = e.toString()); }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -83,10 +133,10 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               onSubmitted: (_) => _fetch(),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             FilledButton(
               onPressed: _loading ? null : _fetch,
-              child: _loading
+              child: _loading && _openingIndex == null
                   ? const SizedBox(
                       height: 20,
                       width: 20,
@@ -95,26 +145,52 @@ class _HomeScreenState extends State<HomeScreen> {
                   : const Text('Récupérer les épisodes'),
             ),
             if (_error != null) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),
             ],
-            if (_recent.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              const Text('Récents', style: TextStyle(fontWeight: FontWeight.bold)),
-              const SizedBox(height: 8),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: _recent.length,
-                  itemBuilder: (ctx, i) => ListTile(
-                    title: Text(_recent[i], maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () {
-                      _controller.text = _recent[i];
-                      _fetch();
-                    },
-                  ),
-                ),
-              ),
-            ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: _loadingStories
+                  ? const Center(child: CircularProgressIndicator())
+                  : _stories.isEmpty
+                      ? const Center(child: Text('Aucune histoire trouvée'))
+                      : ListView.builder(
+                          itemCount: _stories.length,
+                          itemBuilder: (ctx, i) {
+                            final s = _stories[i];
+                            final opening = _openingIndex == i;
+                            return Card(
+                              child: ListTile(
+                                leading: ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.network(
+                                    s.imageUrl,
+                                    width: 56,
+                                    height: 80,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (c, e, s) =>
+                                        const SizedBox(width: 56, height: 80),
+                                  ),
+                                ),
+                                title: Text(s.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+                                subtitle: Text(
+                                  s.description ?? '',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: opening
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.play_arrow),
+                                onTap: _loading ? null : () => _openStory(i),
+                              ),
+                            );
+                          },
+                        ),
+            ),
           ],
         ),
       ),
