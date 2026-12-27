@@ -12,10 +12,12 @@ class EpisodeCacheService {
     final raw = prefs.getString(_key(url));
     if (raw == null) return null;
     try {
-      final list = jsonDecode(raw) as List;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return null;
+      final list = decoded;
       return list
           .map((e) => Episode(
-                number: (e['n'] as num).toInt(),
+                number: ((e as Map)['n'] as num).toInt(),
                 url: e['u'] as String,
               ))
           .toList();

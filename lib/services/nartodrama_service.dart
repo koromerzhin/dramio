@@ -25,17 +25,17 @@ class NartodramaService {
     }
   }
 
-  static Future<List<Episode>> extract(String seriesUrl) async {
+  static Future<List<Episode>> extract(String seriesUrl, {void Function(int done, int total)? onProgress}) async {
     final resolved = await resolveUrl(seriesUrl);
     if (!kIsWeb && Platform.isLinux) {
-      return _extractWithNodeRuntime(resolved);
+      return _extractWithNodeRuntime(resolved, onProgress: onProgress);
     }
     return _extractWithWebView(resolved);
   }
 
   // ---------- Linux : extraction via Playwright (runtime Node) ----------
   // Pas de fichier externe : le script est généré à la volée par l'app.
-  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl) async {
+  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl, {void Function(int done, int total)? onProgress}) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_');
     final scriptPath = '${tmp.path}/extract.js';
 
@@ -51,56 +51,86 @@ for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c)
 if (!pw) { try { pw = require('playwright'); } catch(e) {} }
 if (!pw) { console.error('playwright not found'); process.exit(1); }
 const { chromium: chr } = pw;
-
+const exeCandidates = [
+  process.env.CHROME_PATH,
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+  '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+];
+let exe = null;
+for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
 const input = process.argv[2];
 const u = new URL(input);
 const m = u.pathname.match(/\/detail\/watch\/([^/]+)/);
-if (!m) { console.error('bad url'); process.exit(1); }
 const slug = decodeURIComponent(m[1]);
 const lang = u.searchParams.get('lang') || 'fr-FR';
 const origin = u.origin;
 
-(async () => {
-  const exeCandidates = [
-    process.env.CHROME_PATH,
-    '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
-    '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
-  ];
-  let exe = null;
-  for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+async function runChunk(startEp, endEp, total) {
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
   const page = await context.newPage();
+  await page.exposeFunction('reportProgress', (ep,total) => { console.error('PROGRESS', ep, total); });
   const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
-  await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
   const html = await page.content();
   const i = html.indexOf('eyJtb3ZpZV9pZCI');
-  if (i < 0) { console.error('token not found'); await browser.close(); process.exit(1); }
+  let j = i;
+  while (j < html.length && !'"&<> '.includes(html[j])) j++;
+  const token = html.slice(i, j);
+  const results = await page.evaluate(async ({origin, slug, lang, token, startEp, endEp, total}) => {
+    const out = [];
+    for (let ep = startEp; ep <= endEp; ep++) {
+      const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
+      try {
+        const r = await fetch(apiUrl, { credentials: 'include' });
+        const data = await r.json();
+        if (data && data.play_url) out.push({ ep, url: data.play_url });
+      } catch (e) {}
+      try { await window.reportProgress(ep, total); } catch (e) {}
+      await new Promise(r => setTimeout(r, 150));
+    }
+    return out;
+  }, { origin, slug, lang, token, startEp, endEp, total });
+  await browser.close();
+  return results;
+}
+
+(async () => {
+  // get total first
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
+  const page = await context.newPage();
+  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
+  await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
+  await page.waitForTimeout(6000);
+  await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
+  const html = await page.content();
+  const i = html.indexOf('eyJtb3ZpZV9pZCI');
   let j = i;
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   const token = html.slice(i, j);
   const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}`;
-  const countRes = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); return r.json(); }, countUrl);
-  const total = countRes.current_count || countRes.new_count || countRes.api_count;
-  if (!total) { console.error('no count'); await browser.close(); process.exit(1); }
-  const results = [];
-  for (let ep = 1; ep <= total; ep++) {
-    const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
-    const data = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); return r.json(); }, apiUrl);
-    if (data && data.play_url) results.push({ ep, url: data.play_url });
-    await new Promise(r => setTimeout(r, 150));
-  }
+  const total = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); return d.current_count || d.new_count || d.api_count; }, countUrl);
   await browser.close();
-  console.log(JSON.stringify(results));
+  console.error('TOTAL', total);
+  const CHUNK = 25;
+  const all = [];
+  for (let s = 1; s <= total; s += CHUNK) {
+    const e = Math.min(s + CHUNK - 1, total);
+    console.error('CHUNK', s, e);
+    const res = await runChunk(s, e, total);
+    all.push(...res);
+  }
+  console.log(JSON.stringify(all));
 })();
 ''';
 
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(
+    final proc = await Process.start(
       node,
       [scriptPath, seriesUrl],
       environment: {
@@ -110,12 +140,32 @@ const origin = u.origin;
         ].join(':'),
       },
     );
+    final stdoutFuture = proc.stdout.transform(utf8.decoder).join();
+    final stderrCompleter = Completer<void>();
+    final stderrBuffer = StringBuffer();
+    proc.stderr.transform(utf8.decoder).listen(
+      (chunk) {
+        stderrBuffer.write(chunk);
+        for (final line in chunk.split('\n')) {
+          final parts = line.trim().split(RegExp(r'\s+'));
+          if (parts.length >= 3 && parts[0] == 'PROGRESS') {
+            final done = int.tryParse(parts[1]);
+            final total = int.tryParse(parts[2]);
+            if (done != null && total != null) onProgress?.call(done, total);
+          }
+        }
+      },
+      onDone: () => stderrCompleter.complete(),
+    );
+    final exitCode = await proc.exitCode;
+    await stderrCompleter.future;
+    final stdout = await stdoutFuture;
     try { tmp.deleteSync(recursive: true); } catch (_) {}
 
-    if (result.exitCode != 0) {
-      throw Exception('Extraction échouée: ${result.stderr}');
+    if (exitCode != 0) {
+      throw Exception('Extraction échouée: ${stderrBuffer.toString()}');
     }
-    final decoded = jsonDecode(result.stdout as String) as List;
+    final decoded = jsonDecode(stdout) as List;
     return decoded
         .map((e) => Episode(number: (e['ep'] as num).toInt(), url: e['url'] as String))
         .toList();
@@ -197,13 +247,18 @@ const origin = u.origin;
             completer.completeError(Exception(decoded['error'].toString()));
             return;
           }
-          if (decoded == null) {
-            completer.completeError(Exception('Extraction vide (null)'));
+          if (decoded is! Map) {
+            completer.completeError(Exception('Extraction invalide (pas un objet)'));
             return;
           }
-          final list = (decoded['results'] as List)
+          final results = decoded['results'];
+          if (results is! List) {
+            completer.completeError(Exception('Extraction vide (pas de résultats)'));
+            return;
+          }
+          final list = results
               .map((e) => Episode(
-                    number: (e['ep'] as num).toInt(),
+                    number: ((e as Map)['ep'] as num).toInt(),
                     url: e['url'] as String,
                   ))
               .toList();
@@ -266,7 +321,7 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const html = await page.content();
   const seen = new Set();
@@ -466,7 +521,7 @@ const inputUrl = process.argv[2];
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(5000);
   const finalUrl = page.url();
   const html = await page.content();
@@ -498,7 +553,9 @@ const inputUrl = process.argv[2];
   }
   if (image && image.startsWith('/')) image = origin + image;
   if (!image) image = '';
-  console.log(JSON.stringify({ title: title || '', image, url: finalUrl || inputUrl, description: description || '', tags }));
+  const ecMatch = html.match(/(\d+)\s*[ée]pisodes/i) || html.match(/Playable:\s*(\d+)/i);
+  const episodeCount = ecMatch ? parseInt(ecMatch[1], 10) : null;
+  console.log(JSON.stringify({ title: title || '', image, url: finalUrl || inputUrl, description: description || '', tags, episodeCount }));
   await browser.close();
 })();
 ''';
@@ -524,7 +581,8 @@ const inputUrl = process.argv[2];
       imageUrl: decoded['image'] as String,
       url: decoded['url'] as String,
       description: (decoded['description'] as String?)?.isEmpty == true ? null : decoded['description'] as String?,
-      tags: (decoded['tags'] as List).cast<String>(),
+      tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
+      episodeCount: (decoded['episodeCount'] as num?)?.toInt(),
     );
   }
 
@@ -561,7 +619,9 @@ const inputUrl = process.argv[2];
   const tags=Array.from(document.querySelectorAll('.movie-tag-pill')).map(e=>e.textContent.replace(/^#/,'').trim()).filter(Boolean);
   if(!title){ const t=document.querySelector('title'); if(t) title=t.textContent.replace(' - Streaming gratuit','').trim(); }
   if(image && image.startsWith('/')) image=abs(image);
-  return JSON.stringify({title:title||'', image:image||'', url: location.href, description:description||'', tags:tags});
+  const ecMatch = document.documentElement.outerHTML.match(/(\d+)\s*[ée]pisodes/i) || document.documentElement.outerHTML.match(/Playable:\s*(\d+)/i);
+  const episodeCount = ecMatch ? parseInt(ecMatch[1], 10) : null;
+  return JSON.stringify({title:title||'', image:image||'', url: location.href, description:description||'', tags:tags, episodeCount:episodeCount});
 })();
 ''';
         try {
@@ -573,7 +633,8 @@ const inputUrl = process.argv[2];
             imageUrl: m['image'] as String,
             url: m['url'] as String,
             description: (m['description'] as String?)?.isEmpty == true ? null : m['description'] as String?,
-            tags: (m['tags'] as List).cast<String>(),
+            tags: (m['tags'] as List?)?.cast<String>() ?? const [],
+            episodeCount: (m['episodeCount'] as num?)?.toInt(),
           ));
         } catch (e) {
           completer.completeError(e);
@@ -630,7 +691,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const searchUrl = origin + '/search?q=' + encodeURIComponent(query) + '&limit=50&lang=fr-FR';
   const data = await page.evaluate(async (u) => {
@@ -669,7 +730,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
       imageUrl: e['image'] as String,
       url: e['url'] as String,
       description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-      tags: (e['tags'] as List).cast<String>(),
+      tags: (e['tags'] as List?)?.cast<String>() ?? const [],
     )).toList();
   }
 
@@ -702,7 +763,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
             imageUrl: e['image'] as String,
             url: e['url'] as String,
             description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-            tags: (e['tags'] as List).cast<String>(),
+            tags: (e['tags'] as List?)?.cast<String>() ?? const [],
           )).toList();
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
@@ -748,7 +809,7 @@ const origin = 'https://nartodrama.com';
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(origin + '/tags?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/tags?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const out = await page.evaluate(() => {
     const seen = new Set();
@@ -851,7 +912,7 @@ const origin = 'https://nartodrama.com';
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(origin + '/genres?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/genres?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const out = await page.evaluate(() => {
     const seen = new Set();
@@ -963,7 +1024,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(inputUrl, { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const out = await page.evaluate(() => {
     const items = [];
@@ -1081,7 +1142,7 @@ const origin = 'https://nartodrama.com';
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const data = await page.evaluate(async () => {
     const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
@@ -1170,7 +1231,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: 'fr-FR' });
   const page = await context.newPage();
-  await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 60000 });
+  for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
   const data = await page.evaluate(async (prov) => {
     const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=' + encodeURIComponent(prov), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
@@ -1208,7 +1269,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
         imageUrl: e['image'] as String,
         url: e['url'] as String,
         description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-        tags: (e['tags'] as List).cast<String>(),
+        tags: (e['tags'] as List?)?.cast<String>() ?? const [],
       )).toList(),
     )).toList();
   }
@@ -1252,7 +1313,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
               imageUrl: e['image'] as String,
               url: e['url'] as String,
               description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-              tags: (e['tags'] as List).cast<String>(),
+              tags: (e['tags'] as List?)?.cast<String>() ?? const [],
             )).toList(),
           )).toList();
           completer.complete(list);
