@@ -1,0 +1,1 @@
+/usr/bin/cc  -v -Wl,-v CMakeFiles/cmTC_9d93a.dir/CMakeCCompilerABI.c.o -o cmTC_9d93a
