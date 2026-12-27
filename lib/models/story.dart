@@ -20,4 +20,20 @@ class Story {
         description: description ?? this.description,
         tags: tags ?? this.tags,
       );
+
+  Map<String, dynamic> toJson() => {
+        'title': title,
+        'imageUrl': imageUrl,
+        'url': url,
+        'description': description,
+        'tags': tags,
+      };
+
+  factory Story.fromJson(Map<String, dynamic> json) => Story(
+        title: json['title'] as String,
+        imageUrl: json['imageUrl'] as String,
+        url: json['url'] as String,
+        description: json['description'] as String?,
+        tags: (json['tags'] as List?)?.cast<String>() ?? const [],
+      );
 }

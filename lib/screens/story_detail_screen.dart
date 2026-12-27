@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/story.dart';
+import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
 import 'episodes_screen.dart';
 
@@ -17,15 +18,31 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   late Story _story;
   bool _loadingDetail = false;
   bool _loadingEpisodes = false;
+  bool _isFavorite = false;
   String? _error;
 
   @override
   void initState() {
     super.initState();
     _story = widget.story;
+    _loadFavorite();
     if (_story.description == null || _story.tags.isEmpty) {
       _loadDetail();
     }
+  }
+
+  Future<void> _loadFavorite() async {
+    final fav = await FavoritesService.isFavorite(_story.url);
+    if (mounted) setState(() => _isFavorite = fav);
+  }
+
+  Future<void> _toggleFavorite() async {
+    if (_isFavorite) {
+      await FavoritesService.remove(_story.url);
+    } else {
+      await FavoritesService.add(_story);
+    }
+    if (mounted) setState(() => _isFavorite = !_isFavorite);
   }
 
   Future<void> _loadDetail() async {
@@ -64,7 +81,15 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_story.title)),
+      appBar: AppBar(
+        title: Text(_story.title),
+        actions: [
+          IconButton(
+            icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
+            onPressed: _toggleFavorite,
+          ),
+        ],
+      ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(

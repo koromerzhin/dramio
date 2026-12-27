@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import 'episodes_screen.dart';
+import 'favorites_screen.dart';
 import 'story_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -121,7 +122,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ShowDrama')),
+      appBar: AppBar(
+        title: const Text('ShowDrama'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.star),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const FavoritesScreen()),
+            ),
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
