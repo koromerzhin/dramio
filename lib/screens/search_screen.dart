@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
+import '../widgets/story_card.dart';
 import 'story_detail_screen.dart';
 
 class SearchScreen extends StatefulWidget {
@@ -182,27 +183,6 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     }
   }
 
-  Widget _storyTile(Story s) {
-    return Card(
-      child: ListTile(
-        leading: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image.network(
-            s.imageUrl,
-            width: 56,
-            height: 80,
-            fit: BoxFit.cover,
-            errorBuilder: (c, e, st) => const SizedBox(width: 56, height: 80, child: Icon(Icons.broken_image_outlined)),
-          ),
-        ),
-        title: Text(s.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: s.tags.isEmpty ? null : Wrap(spacing: 4, runSpacing: 4, children: s.tags.map((t) => Chip(label: Text(t, style: const TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)).toList()),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: s))),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -255,10 +235,12 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
         ),
         if (_searching) const LinearProgressIndicator(),
         Expanded(
-          child: ListView.builder(
-            itemCount: _searchResults.length,
-            itemBuilder: (ctx, i) => _storyTile(_searchResults[i]),
-          ),
+          child: _searchResults.isEmpty
+              ? const Center(child: Text('Aucun résultat'))
+              : StoryGrid(
+                  stories: _searchResults,
+                  onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: _searchResults[i]))),
+                ),
         ),
       ],
     );
@@ -275,19 +257,21 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
           ),
           if (_loadingTagResults) const LinearProgressIndicator(),
           Expanded(
-            child: ListView.builder(
-              itemCount: _tagResults.length + 1,
-              itemBuilder: (ctx, i) {
-                if (i == _tagResults.length) {
-                  return Center(
-                    child: TextButton(
-                      onPressed: _loadingTagResults ? null : _loadMoreTag,
-                      child: const Text('Charger plus'),
-                    ),
-                  );
-                }
-                return _storyTile(_tagResults[i]);
-              },
+            child: Column(
+              children: [
+                Expanded(
+                  child: _tagResults.isEmpty
+                      ? const Center(child: Text('Aucun résultat'))
+                      : StoryGrid(
+                          stories: _tagResults,
+                          onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: _tagResults[i]))),
+                        ),
+                ),
+                TextButton(
+                  onPressed: _loadingTagResults ? null : _loadMoreTag,
+                  child: const Text('Charger plus'),
+                ),
+              ],
             ),
           ),
         ],
@@ -318,19 +302,21 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
           ),
           if (_loadingGenreResults) const LinearProgressIndicator(),
           Expanded(
-            child: ListView.builder(
-              itemCount: _genreResults.length + 1,
-              itemBuilder: (ctx, i) {
-                if (i == _genreResults.length) {
-                  return Center(
-                    child: TextButton(
-                      onPressed: _loadingGenreResults ? null : _loadMoreGenre,
-                      child: const Text('Charger plus'),
-                    ),
-                  );
-                }
-                return _storyTile(_genreResults[i]);
-              },
+            child: Column(
+              children: [
+                Expanded(
+                  child: _genreResults.isEmpty
+                      ? const Center(child: Text('Aucun résultat'))
+                      : StoryGrid(
+                          stories: _genreResults,
+                          onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: _genreResults[i]))),
+                        ),
+                ),
+                TextButton(
+                  onPressed: _loadingGenreResults ? null : _loadMoreGenre,
+                  child: const Text('Charger plus'),
+                ),
+              ],
             ),
           ),
         ],
@@ -377,9 +363,9 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
                         Expanded(
                           child: TabBarView(
                             children: _sections.map((s) {
-                              return ListView.builder(
-                                itemCount: s.items.length,
-                                itemBuilder: (ctx, i) => _storyTile(s.items[i]),
+                              return StoryGrid(
+                                stories: s.items,
+                                onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: s.items[i]))),
                               );
                             }).toList(),
                           ),

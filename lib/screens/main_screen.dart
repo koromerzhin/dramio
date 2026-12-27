@@ -4,6 +4,7 @@ import 'favorites_screen.dart';
 import 'home_screen.dart';
 import 'recents_screen.dart';
 import 'search_screen.dart';
+import 'settings_screen.dart';
 
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
@@ -20,6 +21,7 @@ class _MainScreenState extends State<MainScreen> {
     SearchScreen(),
     FavoritesScreen(),
     RecentsScreen(),
+    SettingsScreen(),
   ];
 
   @override
@@ -34,6 +36,7 @@ class _MainScreenState extends State<MainScreen> {
           NavigationDestination(icon: Icon(Icons.search), label: 'Recherche'),
           NavigationDestination(icon: Icon(Icons.star_border), selectedIcon: Icon(Icons.star), label: 'Favoris'),
           NavigationDestination(icon: Icon(Icons.history), label: 'Récents'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Paramètres'),
         ],
       ),
     );

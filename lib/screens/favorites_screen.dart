@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/story.dart';
 import '../services/favorites_service.dart';
+import '../widgets/story_card.dart';
 import 'story_detail_screen.dart';
 
 class FavoritesScreen extends StatefulWidget {
@@ -31,9 +32,16 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     });
   }
 
-  Future<void> _remove(String url) async {
-    await FavoritesService.remove(url);
+  Future<void> _remove(int index) async {
+    await FavoritesService.remove(_favorites[index].url);
     await _load();
+  }
+
+  void _open(int index) {
+    final s = _favorites[index];
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => StoryDetailScreen(story: s)),
+    );
   }
 
   @override
@@ -44,50 +52,10 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
           ? const Center(child: CircularProgressIndicator())
           : _favorites.isEmpty
               ? const Center(child: Text('Aucun favori'))
-              : ListView.builder(
-                  itemCount: _favorites.length,
-                  itemBuilder: (ctx, i) {
-                    final s = _favorites[i];
-                    return Card(
-                      child: ListTile(
-                        leading: ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: Image.network(
-                            s.imageUrl,
-                            width: 56,
-                            height: 80,
-                            fit: BoxFit.cover,
-                            errorBuilder: (c, e, st) => const SizedBox(
-                              width: 56,
-                              height: 80,
-                              child: Icon(Icons.broken_image_outlined),
-                            ),
-                          ),
-                        ),
-                        title: Text(s.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                        subtitle: s.tags.isEmpty
-                            ? null
-                            : Wrap(
-                                spacing: 4,
-                                runSpacing: 4,
-                                children: s.tags
-                                    .map((t) => Chip(
-                                          label: Text(t, style: const TextStyle(fontSize: 11)),
-                                          visualDensity: VisualDensity.compact,
-                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                        ))
-                                    .toList(),
-                              ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => _remove(s.url),
-                        ),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute(builder: (_) => StoryDetailScreen(story: s)),
-                        ),
-                      ),
-                    );
-                  },
+              : StoryGrid(
+                  stories: _favorites,
+                  onTap: _open,
+                  onRemove: _remove,
                 ),
     );
   }

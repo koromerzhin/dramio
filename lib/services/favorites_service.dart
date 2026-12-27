@@ -37,6 +37,11 @@ class FavoritesService {
     await _save(list);
   }
 
+  static Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+  }
+
   static Future<bool> isFavorite(String url) async {
     final set = await urls();
     return set.contains(url);
