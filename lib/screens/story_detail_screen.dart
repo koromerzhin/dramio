@@ -86,6 +86,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         actions: [
           IconButton(
             icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
+            tooltip: _isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
             onPressed: _toggleFavorite,
           ),
         ],

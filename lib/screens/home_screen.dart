@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import 'episodes_screen.dart';
-import 'favorites_screen.dart';
 import 'story_detail_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -126,9 +125,18 @@ class _HomeScreenState extends State<HomeScreen> {
         title: const Text('ShowDrama'),
         actions: [
           IconButton(
-            icon: const Icon(Icons.star),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const FavoritesScreen()),
+            icon: const Icon(Icons.help_outline),
+            tooltip: 'Aide',
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Mettre en favoris'),
+                content: const Text(
+                  "Ouvrez une histoire, puis appuyez sur l'étoile en haut a droite de la fiche pour l'ajouter aux favoris. "
+                  "Retrouvez-les dans l'onglet Favoris en bas.",
+                ),
+                actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+              ),
             ),
           ),
         ],
