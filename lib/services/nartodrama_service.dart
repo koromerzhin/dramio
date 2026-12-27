@@ -3,70 +3,114 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/episode.dart';
 
 class NartodramaService {
   static Future<List<Episode>> extract(String seriesUrl) async {
     if (!kIsWeb && Platform.isLinux) {
-      return _extractWithNode(seriesUrl);
+      return _extractWithNodeRuntime(seriesUrl);
     }
     return _extractWithWebView(seriesUrl);
   }
 
-  // ---------- Linux : sous-processus Node (Playwright) ----------
-  static Future<List<Episode>> _extractWithNode(String seriesUrl) async {
-    final tmp = await getTemporaryDirectory();
-    final scriptPath = p.join(tmp.path, 'extract-m3u.js');
-    final outPath = p.join(tmp.path, 'showdrama.m3u');
+  // ---------- Linux : extraction via Playwright (runtime Node) ----------
+  // Pas de fichier externe : le script est généré à la volée par l'app.
+  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl) async {
+    final tmp = Directory.systemTemp.createTempSync('showdrama_');
+    final scriptPath = '${tmp.path}/extract.js';
 
-    final data = await rootBundle.loadString('extract-m3u.js');
-    await File(scriptPath).writeAsString(data);
+    final script = r'''
+const fs = require('fs');
+const PLAYWRIGHT_CANDIDATES = [
+  process.env.PLAYWRIGHT_PATH,
+  '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright',
+  '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules/playwright',
+];
+let pw = null;
+for (const c of PLAYWRIGHT_CANDIDATES) { if (!c) continue; try { pw = require(c); break; } catch(e) {} }
+if (!pw) { try { pw = require('playwright'); } catch(e) {} }
+if (!pw) { console.error('playwright not found'); process.exit(1); }
+const { chromium: chr } = pw;
 
+const input = process.argv[2];
+const u = new URL(input);
+const m = u.pathname.match(/\/detail\/watch\/([^/]+)/);
+if (!m) { console.error('bad url'); process.exit(1); }
+const slug = decodeURIComponent(m[1]);
+const lang = u.searchParams.get('lang') || 'fr-FR';
+const origin = u.origin;
+
+(async () => {
+  const exeCandidates = [
+    process.env.CHROME_PATH,
+    '/home/koromerzhin/.cache/ms-playwright/chromium-1254/chrome-linux64/chrome',
+    '/home/koromerzhin/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  ];
+  let exe = null;
+  for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
+  const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+  const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
+  const page = await context.newPage();
+  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
+  await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.waitForTimeout(6000);
+  await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
+  const html = await page.content();
+  const i = html.indexOf('eyJtb3ZpZV9pZCI');
+  if (i < 0) { console.error('token not found'); await browser.close(); process.exit(1); }
+  let j = i;
+  while (j < html.length && !'"&<> '.includes(html[j])) j++;
+  const token = html.slice(i, j);
+  const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}`;
+  const countRes = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); return r.json(); }, countUrl);
+  const total = countRes.current_count || countRes.new_count || countRes.api_count;
+  if (!total) { console.error('no count'); await browser.close(); process.exit(1); }
+  const results = [];
+  for (let ep = 1; ep <= total; ep++) {
+    const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
+    const data = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); return r.json(); }, apiUrl);
+    if (data && data.play_url) results.push({ ep, url: data.play_url });
+    await new Promise(r => setTimeout(r, 150));
+  }
+  await browser.close();
+  console.log(JSON.stringify(results));
+})();
+''';
+
+    await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath, seriesUrl, outPath]);
+    final result = await Process.run(
+      node,
+      [scriptPath, seriesUrl],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try { tmp.deleteSync(recursive: true); } catch (_) {}
+
     if (result.exitCode != 0) {
       throw Exception('Extraction échouée: ${result.stderr}');
     }
-    final file = File(outPath);
-    if (!await file.exists()) {
-      throw Exception('Fichier M3U non généré');
-    }
-    return _parseM3u(await file.readAsString());
+    final decoded = jsonDecode(result.stdout as String) as List;
+    return decoded
+        .map((e) => Episode(number: (e['ep'] as num).toInt(), url: e['url'] as String))
+        .toList();
   }
 
   static Future<String> _findNode() async {
-    for (final cand in ['node', '/usr/bin/node', '/usr/local/bin/node']) {
+    for (final cand in ['node', '/usr/bin/node', '/usr/local/bin/node', '/home/koromerzhin/.nvm/versions/node/v26.15.1/bin/node']) {
       try {
         final r = await Process.run(cand, ['--version']);
         if (r.exitCode == 0) return cand;
       } catch (_) {}
     }
     throw Exception('Node.js introuvable');
-  }
-
-  static List<Episode> _parseM3u(String content) {
-    final episodes = <Episode>[];
-    final lines = content.split('\n');
-    int? pending;
-    for (final raw in lines) {
-      final line = raw.trim();
-      if (line.startsWith('#EXTINF')) {
-        final m = RegExp(r'Episode\s+(\d+)').firstMatch(line);
-        pending = m != null ? int.tryParse(m.group(1)!) : null;
-        continue;
-      }
-      if (line.isEmpty || line.startsWith('#')) continue;
-      if (pending != null) {
-        episodes.add(Episode(number: pending, url: line));
-        pending = null;
-      }
-    }
-    return episodes;
   }
 
   // ---------- Autres plateformes : WebView ----------

@@ -49,10 +49,6 @@ dependencies:
   # Stockage local (URLs récentes).
   shared_preferences: ^2.3.3
 
-  # Chemins temporaires (extracteur Linux).
-  path: ^1.9.0
-  path_provider: ^2.1.4
-
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -74,9 +70,6 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
-
-  assets:
-    - extract-m3u.js
 
   # To add assets to your application, add an assets section, like this:
   # assets:
