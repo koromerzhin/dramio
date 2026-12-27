@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
+import '../widgets/story_card.dart';
 import 'story_detail_screen.dart';
 
 class RecentsScreen extends StatefulWidget {
@@ -51,6 +52,15 @@ class _RecentsScreenState extends State<RecentsScreen> {
     await _load();
   }
 
+  int _crossAxisCount(BuildContext context) {
+    final w = MediaQuery.of(context).size.width;
+    if (w >= 1200) return 6;
+    if (w >= 900) return 5;
+    if (w >= 600) return 4;
+    if (w >= 400) return 3;
+    return 2;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -64,29 +74,37 @@ class _RecentsScreenState extends State<RecentsScreen> {
           ? const Center(child: CircularProgressIndicator())
           : _urls.isEmpty
               ? const Center(child: Text('Aucun historique'))
-              : ListView.builder(
+              : GridView.builder(
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: _crossAxisCount(context),
+                    childAspectRatio: 0.62,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
                   itemCount: _urls.length,
                   itemBuilder: (ctx, i) {
                     final story = _stories[i];
-                    return Card(
-                      child: ListTile(
-                        leading: story == null
-                            ? const SizedBox(width: 56, height: 80, child: Center(child: CircularProgressIndicator(strokeWidth: 2)))
-                            : ClipRRect(
-                                borderRadius: BorderRadius.circular(8),
-                                child: Image.network(
-                                  story.imageUrl,
-                                  width: 56,
-                                  height: 80,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (c, e, st) => const SizedBox(width: 56, height: 80, child: Icon(Icons.broken_image_outlined)),
-                                ),
+                    if (story == null) {
+                      return Card(
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CircularProgressIndicator(strokeWidth: 2),
+                              const SizedBox(height: 8),
+                              Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Text(_urls[i], maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
                               ),
-                        title: Text(story?.title ?? _urls[i], maxLines: 2, overflow: TextOverflow.ellipsis),
-                        subtitle: story == null ? null : (story.tags.isEmpty ? null : Wrap(spacing: 4, runSpacing: 4, children: story.tags.map((t) => Chip(label: Text(t, style: const TextStyle(fontSize: 11)), visualDensity: VisualDensity.compact, materialTapTargetSize: MaterialTapTargetSize.shrinkWrap)).toList())),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: story == null ? null : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: story))),
-                      ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }
+                    return StoryCard(
+                      story: story,
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: story))),
                     );
                   },
                 ),
