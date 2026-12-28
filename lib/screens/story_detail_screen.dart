@@ -43,7 +43,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     _loadWatched();
     _loadProgress();
     _loadCachedEpisodes();
-    if (_story.description == null || _story.tags.isEmpty || _story.episodeCount == null) {
+    if (_story.description == null) {
       _loadDetail();
     }
   }
@@ -108,7 +108,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       final detail = await NartodramaService.fetchStoryDetail(_story.url);
       if (!mounted) return;
       final merged = _story.copyWith(
-        description: _story.description ?? detail.description,
+        // '' = fetched but empty, avoids refetching stories with no description.
+        description: _story.description ?? (detail.description ?? ''),
         tags: _story.tags.isNotEmpty ? _story.tags : detail.tags,
         episodeCount: detail.episodeCount ?? _story.episodeCount,
         imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : detail.imageUrl,
@@ -209,7 +210,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             const SizedBox(height: 12),
             if (_loadingDetail)
               const Center(child: CircularProgressIndicator())
-            else if (_story.description != null)
+            else if (_story.description != null && _story.description!.isNotEmpty)
               Text(_story.description!),
             if (_story.episodeCount != null) ...[
               const SizedBox(height: 8),
