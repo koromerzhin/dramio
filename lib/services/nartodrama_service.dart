@@ -569,7 +569,13 @@ const inputUrl = process.argv[2];
   if (image && image.startsWith('/')) image = origin + image;
   if (!image) image = '';
   const ecMatch = html.match(/(\d+)\s*[ée]pisodes/i) || html.match(/Playable:\s*(\d+)/i);
-  const episodeCount = ecMatch ? parseInt(ecMatch[1], 10) : null;
+  const slugM = (finalUrl || inputUrl).match(/\/detail\/watch\/([^/]+)/);
+  let apiCount = null;
+  if (slugM) {
+    const countUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(decodeURIComponent(slugM[1])) + '/check-new-episodes?lang=fr-FR';
+    try { apiCount = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); return d.current_count || d.new_count || d.api_count || null; }, countUrl); } catch(e){}
+  }
+  const episodeCount = apiCount ? parseInt(apiCount, 10) : (ecMatch ? parseInt(ecMatch[1], 10) : null);
   console.log(JSON.stringify({ title: title || '', image, url: finalUrl || inputUrl, description: description || '', tags, episodeCount }));
   await browser.close();
 })();

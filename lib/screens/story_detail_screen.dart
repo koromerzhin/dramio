@@ -26,6 +26,7 @@ class StoryDetailScreen extends StatefulWidget {
 class _StoryDetailScreenState extends State<StoryDetailScreen> {
   late Story _story;
   bool _loadingDetail = false;
+  bool _loadingCount = false;
   bool _loadingEpisodes = false;
   int? _loadingEpisode;
   List<Episode> _episodes = const [];
@@ -103,26 +104,48 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (mounted) setState(() => _isFavorite = !_isFavorite);
   }
 
+  Future<void> _applyDetail(Story detail) async {
+    final merged = _story.copyWith(
+      // '' = fetched but empty, avoids refetching stories with no description.
+      description: _story.description ?? (detail.description ?? ''),
+      tags: _story.tags.isNotEmpty ? _story.tags : detail.tags,
+      episodeCount: detail.episodeCount ?? _story.episodeCount,
+      imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : detail.imageUrl,
+      title: _story.title.isNotEmpty ? _story.title : detail.title,
+    );
+    await DatabaseService.instance.upsertStory(null, merged);
+    if (!mounted) return;
+    setState(() => _story = merged);
+  }
+
   Future<void> _loadDetail() async {
     setState(() => _loadingDetail = true);
     try {
-      final detail = await NartodramaService.fetchStoryDetail(_story.url);
-      if (!mounted) return;
-      final merged = _story.copyWith(
-        // '' = fetched but empty, avoids refetching stories with no description.
-        description: _story.description ?? (detail.description ?? ''),
-        tags: _story.tags.isNotEmpty ? _story.tags : detail.tags,
-        episodeCount: detail.episodeCount ?? _story.episodeCount,
-        imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : detail.imageUrl,
-        title: _story.title.isNotEmpty ? _story.title : detail.title,
-      );
-      await DatabaseService.instance.upsertStory(null, merged);
-      if (!mounted) return;
-      setState(() => _story = merged);
+      await _applyDetail(await NartodramaService.fetchStoryDetail(_story.url));
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loadingDetail = false);
+    }
+  }
+
+  Future<void> _refreshEpisodeCount() async {
+    setState(() {
+      _loadingCount = true;
+      _error = null;
+    });
+    try {
+      final detail = await NartodramaService.fetchStoryDetail(_story.url);
+      if (!mounted) return;
+      if (detail.episodeCount == null) {
+        setState(() => _error = 'Nombre d’épisodes indisponible');
+        return;
+      }
+      await _applyDetail(detail);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loadingCount = false);
     }
   }
 
@@ -238,11 +261,30 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
               const Center(child: CircularProgressIndicator())
             else if (_story.description != null && _story.description!.isNotEmpty)
               Text(_story.description!),
-            if (_story.episodeCount != null) ...[
-              const SizedBox(height: 8),
-              Text('${_story.episodeCount} épisodes',
-                  style: Theme.of(context).textTheme.titleMedium),
-            ],
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Text(
+                  _story.episodeCount != null
+                      ? '${_story.episodeCount} épisodes'
+                      : 'Nombre d’épisodes inconnu',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const Spacer(),
+                if (_loadingCount)
+                  const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  IconButton(
+                    icon: const Icon(Icons.refresh, size: 20),
+                    tooltip: 'Mettre à jour le nombre d’épisodes',
+                    onPressed: _refreshEpisodeCount,
+                  ),
+              ],
+            ),
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),
