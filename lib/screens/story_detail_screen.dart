@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../models/catalog.dart';
 import '../models/episode.dart';
 import '../models/story.dart';
 import '../services/database_service.dart';
@@ -36,12 +37,14 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   bool _isFavorite = false;
   Set<String> _watched = const {};
   Map<String, int>? _progress;
+  Map<String, List<String>> _taxonomy = const {};
   String? _error;
 
   @override
   void initState() {
     super.initState();
     _story = widget.story;
+    _loadTaxonomy();
     _loadFavorite();
     _loadWatched();
     _loadProgress();
@@ -89,6 +92,11 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  Future<void> _loadTaxonomy() async {
+    final map = await DatabaseService.instance.getStoryTaxonomy(_story.url);
+    if (mounted) setState(() => _taxonomy = map);
+  }
+
   Future<void> _loadFavorite() async {
     final fav = await FavoritesService.isFavorite(_story.url);
     if (mounted) setState(() => _isFavorite = fav);
@@ -105,18 +113,24 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (mounted) setState(() => _isFavorite = !_isFavorite);
   }
 
-  Future<void> _applyDetail(Story detail) async {
+  Future<void> _applyDetail(StoryDetail detail) async {
+    final s = detail.story;
     final merged = _story.copyWith(
       // '' = fetched but empty, avoids refetching stories with no description.
-      description: _story.description ?? (detail.description ?? ''),
-      tags: _story.tags.isNotEmpty ? _story.tags : detail.tags,
-      episodeCount: detail.episodeCount ?? _story.episodeCount,
-      imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : detail.imageUrl,
-      title: _story.title.isNotEmpty ? _story.title : detail.title,
+      description: _story.description ?? (s.description ?? ''),
+      tags: _story.tags.isNotEmpty ? _story.tags : s.tags,
+      episodeCount: s.episodeCount ?? _story.episodeCount,
+      imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : s.imageUrl,
+      title: _story.title.isNotEmpty ? _story.title : s.title,
     );
+    await DatabaseService.instance.saveTaxonomy('tag', detail.tags);
+    await DatabaseService.instance.saveTaxonomy('genre', detail.genres);
+    await DatabaseService.instance.saveTaxonomy('provider', detail.providers);
     await DatabaseService.instance.upsertStory(null, merged);
+    await DatabaseService.instance.linkStoryTaxonomy(merged.url, tags: merged.tags, provider: detail.provider);
     if (!mounted) return;
     setState(() => _story = merged);
+    _loadTaxonomy();
   }
 
   Future<void> _loadDetail() async {
@@ -138,7 +152,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     try {
       final detail = await NartodramaService.fetchStoryDetail(_story.url);
       if (!mounted) return;
-      if (detail.episodeCount == null) {
+      if (detail.story.episodeCount == null) {
         setState(() => _error = 'Nombre d’épisodes indisponible');
         return;
       }
@@ -260,14 +274,24 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             ),
             const SizedBox(height: 16),
             Text(_story.title, style: Theme.of(context).textTheme.titleLarge),
-            if (_story.tags.isNotEmpty) ...[
+            if (_taxonomy.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(
                 spacing: 6,
                 runSpacing: 6,
-                children: _story.tags
-                    .map((t) => Chip(label: Text(t)))
-                    .toList(),
+                children: [
+                  for (final entry in _taxonomy.entries)
+                    for (final name in entry.value)
+                      Chip(
+                        label: Text(
+                          entry.key == 'tag'
+                              ? '#$name'
+                              : entry.key == 'provider'
+                                  ? 'Fournisseur : $name'
+                                  : name,
+                        ),
+                      ),
+                ],
               ),
             ],
             const SizedBox(height: 12),

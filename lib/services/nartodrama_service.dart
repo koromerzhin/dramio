@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../models/catalog.dart';
 import '../models/episode.dart';
 import '../models/story.dart';
 
@@ -331,14 +332,14 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   }
 
   // ---------- Catalogue des histoires (page d'accueil) ----------
-  static Future<List<Story>> fetchStories() async {
+  static Future<CatalogData> fetchStories() async {
     if (!kIsWeb && Platform.isLinux) {
       return _fetchStoriesWithNode();
     }
     return _fetchStoriesWithWebView();
   }
 
-  static Future<List<Story>> _fetchStoriesWithNode() async {
+  static Future<CatalogData> _fetchStoriesWithNode() async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_stories_');
     final scriptPath = '${tmp.path}/stories.js';
     final script = r'''
@@ -412,7 +413,47 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       }
     } catch(e){}
   }
-  console.log(JSON.stringify(stories));
+  function labels(re) {
+    const out = []; let x;
+    while ((x = re.exec(html)) !== null) {
+      const t = x[1].replace(/^#/,'').trim();
+      if (t && !out.includes(t)) out.push(t);
+    }
+    return out;
+  }
+  const genres = labels(/href="[^"]*\/genre\/[^"]*"[^>]*>([^<]+)</g);
+  const tags = labels(/href="[^"]*\/tag\/[^"]*"[^>]*>([^<]+)</g);
+  const providers = labels(/class="nd-pv-opt-name"[^>]*>([^<]+)</g);
+  function norm(t){ return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'').replace(/^doublage/,''); }
+  function dec(t){ return String(t||'').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').trim(); }
+  const byNorm = new Map();
+  for (const s of stories) { const k = norm(s.title); if (k && !byNorm.has(k)) byNorm.set(k, s.url); }
+  const storyGenres = {};
+  const storyProviders = {};
+  function addMeta(url, kind, val) {
+    if (!url || !val) return;
+    const map = kind === 'provider' ? storyProviders : storyGenres;
+    const arr = map[url] || (map[url] = []);
+    if (!arr.includes(val)) arr.push(val);
+  }
+  for (const c of html.match(/<article class="nd-hero-card"[\s\S]*?<\/article>/g) || []) {
+    const link = c.match(/href="(https?:\/\/nartodrama\.com\/detail\/watch[^"]+)"/);
+    const facts = c.match(/class="nd-hero-facts"[^>]*>([\s\S]*?)<\/p>/);
+    if (!link || !facts) continue;
+    for (const g of [...facts[1].matchAll(/<span>([^<]+)<\/span>/g)].map(m => dec(m[1]))) {
+      if (!/^Ép\s*\d+/i.test(g)) addMeta(abs(link[1]), 'genre', g);
+    }
+  }
+  for (const c of html.match(/<article class="card provider-search-card"[\s\S]*?<\/article>/g) || []) {
+    const tm = c.match(/<h3 class="title"[^>]*>([\s\S]*?)<\/h3>/);
+    if (!tm) continue;
+    const url = byNorm.get(norm(dec(tm[1].replace(/<[^>]+>/g,''))));
+    if (!url) continue;
+    const pm = c.match(/class="provider-badge">([^<]+)</);
+    if (pm) addMeta(url, 'provider', dec(pm[1]));
+    for (const gm of c.matchAll(/class="card-genre-chip">([^<]+)</g)) addMeta(url, 'genre', dec(gm[1]));
+  }
+  console.log(JSON.stringify({ stories, tags, genres, providers, storyGenres, storyProviders }));
   await browser.close();
 })();
 ''';
@@ -432,19 +473,28 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     if (result.exitCode != 0) {
       throw Exception('Catalogue échoué: ${result.stderr}');
     }
-    final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded
-        .map((e) => Story(
-              title: e['title'] as String,
-              imageUrl: e['image'] as String,
-              url: e['url'] as String,
-              description: e['description'] as String?,
-            ))
-        .toList();
+    final decoded = jsonDecode(result.stdout as String) as Map<String, dynamic>;
+    return CatalogData(
+      stories: (decoded['stories'] as List).map((e) => Story(
+            title: e['title'] as String,
+            imageUrl: e['image'] as String,
+            url: e['url'] as String,
+            description: e['description'] as String?,
+          )).toList(),
+      tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
+      genres: (decoded['genres'] as List?)?.cast<String>() ?? const [],
+      providers: (decoded['providers'] as List?)?.cast<String>() ?? const [],
+      storyGenres: _stringMapList(decoded['storyGenres']),
+      storyProviders: _stringMapList(decoded['storyProviders']),
+    );
   }
 
-  static Future<List<Story>> _fetchStoriesWithWebView() async {
-    final completer = Completer<List<Story>>();
+  static Map<String, List<String>> _stringMapList(dynamic raw) => (raw is Map)
+      ? raw.map((k, v) => MapEntry(k as String, (v as List?)?.cast<String>() ?? const <String>[]))
+      : const {};
+
+  static Future<CatalogData> _fetchStoriesWithWebView() async {
+    final completer = Completer<CatalogData>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
@@ -492,17 +542,51 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       }
     } catch(e){}
   });
-  return JSON.stringify(stories);
+  function labels(re){ const out=[]; let x; while((x=re.exec(document.documentElement.outerHTML))!==null){ const t=x[1].replace(/^#/,'').trim(); if(t && !out.includes(t)) out.push(t); } return out; }
+  const genres = labels(/href="[^"]*\/genre\/[^"]*"[^>]*>([^<]+)</g);
+  const tags = labels(/href="[^"]*\/tag\/[^"]*"[^>]*>([^<]+)</g);
+  const providers = labels(/class="nd-pv-opt-name"[^>]*>([^<]+)</g);
+  const html = document.documentElement.outerHTML;
+  function norm(t){ return String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'').replace(/^doublage/,''); }
+  function dec(t){ return String(t||'').replace(/&amp;/g,'&').replace(/&#39;|&apos;/g,"'").replace(/&quot;/g,'"').trim(); }
+  const byNorm = new Map();
+  for (const s of stories) { const k = norm(s.title); if (k && !byNorm.has(k)) byNorm.set(k, s.url); }
+  const storyGenres = {};
+  const storyProviders = {};
+  function addMeta(url, kind, val) {
+    if (!url || !val) return;
+    const map = kind === 'provider' ? storyProviders : storyGenres;
+    const arr = map[url] || (map[url] = []);
+    if (!arr.includes(val)) arr.push(val);
+  }
+  for (const c of html.match(/<article class="nd-hero-card"[\s\S]*?<\/article>/g) || []) {
+    const link = c.match(/href="(https?:\/\/nartodrama\.com\/detail\/watch[^"]+)"/);
+    const facts = c.match(/class="nd-hero-facts"[^>]*>([\s\S]*?)<\/p>/);
+    if (!link || !facts) continue;
+    for (const g of [...facts[1].matchAll(/<span>([^<]+)<\/span>/g)].map(m => dec(m[1]))) {
+      if (!/^Ép\s*\d+/i.test(g)) addMeta(abs(link[1]), 'genre', g);
+    }
+  }
+  for (const c of html.match(/<article class="card provider-search-card"[\s\S]*?<\/article>/g) || []) {
+    const tm = c.match(/<h3 class="title"[^>]*>([\s\S]*?)<\/h3>/);
+    if (!tm) continue;
+    const url = byNorm.get(norm(dec(tm[1].replace(/<[^>]+>/g,''))));
+    if (!url) continue;
+    const pm = c.match(/class="provider-badge">([^<]+)</);
+    if (pm) addMeta(url, 'provider', dec(pm[1]));
+    for (const gm of c.matchAll(/class="card-genre-chip">([^<]+)</g)) addMeta(url, 'genre', dec(gm[1]));
+  }
+  return JSON.stringify({ stories, tags, genres, providers, storyGenres, storyProviders });
 })();
 ''';
         try {
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
-          if (decoded == null) {
+          if (decoded is! Map) {
             completer.completeError(Exception('Catalogue vide (null)'));
             return;
           }
-          final list = (decoded as List)
+          final list = (decoded['stories'] as List)
               .map((e) => Story(
                     title: e['title'] as String,
                     imageUrl: e['image'] as String,
@@ -510,7 +594,14 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
                     description: e['description'] as String?,
                   ))
               .toList();
-          completer.complete(list);
+          completer.complete(CatalogData(
+            stories: list,
+            tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
+            genres: (decoded['genres'] as List?)?.cast<String>() ?? const [],
+            providers: (decoded['providers'] as List?)?.cast<String>() ?? const [],
+            storyGenres: _stringMapList(decoded['storyGenres']),
+            storyProviders: _stringMapList(decoded['storyProviders']),
+          ));
         } catch (e) {
           completer.completeError(e);
         }
@@ -531,7 +622,7 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
   }
 
   // ---------- Détail d'une histoire (description + tags) ----------
-  static Future<Story> fetchStoryDetail(String url) async {
+  static Future<StoryDetail> fetchStoryDetail(String url) async {
     final resolved = await resolveUrl(url);
     if (!kIsWeb && Platform.isLinux) {
       return _fetchStoryDetailWithNode(resolved);
@@ -539,7 +630,7 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     return _fetchStoryDetailWithWebView(resolved);
   }
 
-  static Future<Story> _fetchStoryDetailWithNode(String url) async {
+  static Future<StoryDetail> _fetchStoryDetailWithNode(String url) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_detail_');
     final scriptPath = '${tmp.path}/detail.js';
     final script = r'''
@@ -608,7 +699,20 @@ const inputUrl = process.argv[2];
     try { apiCount = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); return d.current_count || d.new_count || d.api_count || null; }, countUrl); } catch(e){}
   }
   const episodeCount = apiCount ? parseInt(apiCount, 10) : (ecMatch ? parseInt(ecMatch[1], 10) : null);
-  console.log(JSON.stringify({ title: title || '', image, url: finalUrl || inputUrl, description: description || '', tags, episodeCount }));
+  function labels(re) {
+    const out = []; let x;
+    while ((x = re.exec(html)) !== null) {
+      const t = x[1].replace(/^#/,'').trim();
+      if (t && !out.includes(t)) out.push(t);
+    }
+    return out;
+  }
+  const genres = labels(/href="[^"]*\/genre\/[^"]*"[^>]*>([^<]+)</g);
+  const allTags = labels(/href="[^"]*\/tag\/[^"]*"[^>]*>([^<]+)</g);
+  const providers = labels(/class="nd-pv-opt-name"[^>]*>([^<]+)</g);
+  const pvBtn = html.match(/class="nd-pv-btn"[^>]*data-pv="([^"]+)"/);
+  const provider = pvBtn ? pvBtn[1] : '';
+  console.log(JSON.stringify({ title: title || '', image, url: finalUrl || inputUrl, description: description || '', tags, episodeCount, genres, allTags, providers, provider }));
   await browser.close();
 })();
 ''';
@@ -629,18 +733,24 @@ const inputUrl = process.argv[2];
       throw Exception('Détail échoué: ${result.stderr}');
     }
     final decoded = jsonDecode(result.stdout as String) as Map<String, dynamic>;
-    return Story(
-      title: decoded['title'] as String,
-      imageUrl: decoded['image'] as String,
-      url: decoded['url'] as String,
-      description: (decoded['description'] as String?)?.isEmpty == true ? null : decoded['description'] as String?,
-      tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
-      episodeCount: (decoded['episodeCount'] as num?)?.toInt(),
+    return StoryDetail(
+      story: Story(
+        title: decoded['title'] as String,
+        imageUrl: decoded['image'] as String,
+        url: decoded['url'] as String,
+        description: (decoded['description'] as String?)?.isEmpty == true ? null : decoded['description'] as String?,
+        tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
+        episodeCount: (decoded['episodeCount'] as num?)?.toInt(),
+      ),
+      tags: (decoded['allTags'] as List?)?.cast<String>() ?? const [],
+      genres: (decoded['genres'] as List?)?.cast<String>() ?? const [],
+      providers: (decoded['providers'] as List?)?.cast<String>() ?? const [],
+      provider: decoded['provider'] as String?,
     );
   }
 
-  static Future<Story> _fetchStoryDetailWithWebView(String url) async {
-    final completer = Completer<Story>();
+  static Future<StoryDetail> _fetchStoryDetailWithWebView(String url) async {
+    final completer = Completer<StoryDetail>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri(url)),
@@ -674,20 +784,32 @@ const inputUrl = process.argv[2];
   if(image && image.startsWith('/')) image=abs(image);
   const ecMatch = document.documentElement.outerHTML.match(/(\d+)\s*[ée]pisodes/i) || document.documentElement.outerHTML.match(/Playable:\s*(\d+)/i);
   const episodeCount = ecMatch ? parseInt(ecMatch[1], 10) : null;
-  return JSON.stringify({title:title||'', image:image||'', url: location.href, description:description||'', tags:tags, episodeCount:episodeCount});
+  const html = document.documentElement.outerHTML;
+  function labels(re){ const out=[]; let x; while((x=re.exec(html))!==null){ const t=x[1].replace(/^#/,'').trim(); if(t && !out.includes(t)) out.push(t); } return out; }
+  const genres = labels(/href="[^"]*\/genre\/[^"]*"[^>]*>([^<]+)</g);
+  const allTags = labels(/href="[^"]*\/tag\/[^"]*"[^>]*>([^<]+)</g);
+  const providers = labels(/class="nd-pv-opt-name"[^>]*>([^<]+)</g);
+  const pvBtn = html.match(/class="nd-pv-btn"[^>]*data-pv="([^"]+)"/);
+  return JSON.stringify({title:title||'', image:image||'', url: location.href, description:description||'', tags:tags, episodeCount:episodeCount, genres:genres, allTags:allTags, providers:providers, provider: pvBtn ? pvBtn[1] : ''});
 })();
 ''';
         try {
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
           final m = decoded as Map<String, dynamic>;
-          completer.complete(Story(
-            title: m['title'] as String,
-            imageUrl: m['image'] as String,
-            url: m['url'] as String,
-            description: (m['description'] as String?)?.isEmpty == true ? null : m['description'] as String?,
-            tags: (m['tags'] as List?)?.cast<String>() ?? const [],
-            episodeCount: (m['episodeCount'] as num?)?.toInt(),
+          completer.complete(StoryDetail(
+            story: Story(
+              title: m['title'] as String,
+              imageUrl: m['image'] as String,
+              url: m['url'] as String,
+              description: (m['description'] as String?)?.isEmpty == true ? null : m['description'] as String?,
+              tags: (m['tags'] as List?)?.cast<String>() ?? const [],
+              episodeCount: (m['episodeCount'] as num?)?.toInt(),
+            ),
+            tags: (m['allTags'] as List?)?.cast<String>() ?? const [],
+            genres: (m['genres'] as List?)?.cast<String>() ?? const [],
+            providers: (m['providers'] as List?)?.cast<String>() ?? const [],
+            provider: m['provider'] as String?,
           ));
         } catch (e) {
           completer.completeError(e);

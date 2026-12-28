@@ -39,8 +39,8 @@ class _RecentsScreenState extends State<RecentsScreen> {
       try {
         final detail = await NartodramaService.fetchStoryDetail(s.url);
         if (!mounted) return;
-        await DatabaseService.instance.upsertStory(null, detail);
-        setState(() => _stories[i] = detail);
+        await DatabaseService.instance.upsertStory(null, detail.story);
+        setState(() => _stories[i] = detail.story);
       } catch (_) {}
     }
   }

@@ -58,13 +58,23 @@ class _HomeScreenState extends State<HomeScreen> {
           return;
         }
       }
-      final stories = await NartodramaService.fetchStories();
+      final catalog = await NartodramaService.fetchStories();
       if (!mounted) return;
-      for (final s in stories) {
+      await DatabaseService.instance.saveTaxonomy('tag', catalog.tags);
+      await DatabaseService.instance.saveTaxonomy('genre', catalog.genres);
+      await DatabaseService.instance.saveTaxonomy('provider', catalog.providers);
+      final urls = catalog.stories.map((s) => s.url).toSet();
+      for (final s in catalog.stories) {
         await DatabaseService.instance.upsertStory(null, s);
       }
+      for (final entry in catalog.storyGenres.entries.where((e) => urls.contains(e.key))) {
+        await DatabaseService.instance.linkStoryTaxonomy(entry.key, genres: entry.value);
+      }
+      for (final entry in catalog.storyProviders.entries.where((e) => urls.contains(e.key))) {
+        await DatabaseService.instance.linkStoryTaxonomy(entry.key, providers: entry.value);
+      }
       if (!mounted) return;
-      final sorted = [...stories]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final sorted = [...catalog.stories]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
       setState(() => _stories = sorted);
     } catch (e) {
       if (mounted) { setState(() => _error = e.toString()); }

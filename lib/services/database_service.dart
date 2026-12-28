@@ -31,7 +31,10 @@ class DatabaseService {
     final path = p.join(dir.path, 'showdrama.db');
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) await _createTaxonomyTables(db);
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE stories (
@@ -73,8 +76,28 @@ class DatabaseService {
             FOREIGN KEY(story_url) REFERENCES stories(url) ON DELETE CASCADE
           )
         ''');
+        await _createTaxonomyTables(db);
       },
     );
+  }
+
+  Future<void> _createTaxonomyTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE taxonomy (
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY(kind, name)
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE story_taxonomy (
+        story_url TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY(story_url, kind, name),
+        FOREIGN KEY(story_url) REFERENCES stories(url) ON DELETE CASCADE
+      )
+    ''');
   }
 
   Future<void> _migrateFromPrefs(Database db) async {
@@ -173,6 +196,84 @@ class DatabaseService {
       'is_favorite': (isFavorite || story.isFavorite) ? 1 : (await _isFavorite(database, story.url) ? 1 : 0),
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await _linkTaxonomy(database, story.url, tags: story.tags);
+  }
+
+  // --- Tags, genres, fournisseurs ---
+  List<String> _cleanNames(Iterable<String> names) => names
+      .map((n) => n.trim().replaceFirst(RegExp(r'^#'), ''))
+      .where((n) => n.isNotEmpty)
+      .toSet()
+      .toList();
+
+  Future<List<String>> _namesOf(Database database, String kind) async {
+    final rows = await database.query('taxonomy', columns: ['name'], where: 'kind = ?', whereArgs: [kind], orderBy: 'name COLLATE NOCASE');
+    return rows.map((r) => r['name'] as String).toList();
+  }
+
+  Future<List<String>> getTaxonomy(String kind) async => _namesOf(await db, kind);
+
+  Future<Map<String, List<String>>> getStoryTaxonomy(String storyUrl) async {
+    final database = await db;
+    final rows = await database.query('story_taxonomy', where: 'story_url = ?', whereArgs: [storyUrl]);
+    final result = <String, List<String>>{};
+    for (final r in rows) {
+      result.putIfAbsent(r['kind'] as String, () => []).add(r['name'] as String);
+    }
+    return result;
+  }
+
+  Future<void> saveTaxonomy(String kind, Iterable<String> names) async {
+    final database = await db;
+    for (final name in _cleanNames(names)) {
+      await database.insert('taxonomy', {'kind': kind, 'name': name}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+  }
+
+  Future<void> linkStoryTaxonomy(String storyUrl, {Iterable<String>? tags, Iterable<String>? genres, Iterable<String>? providers, String? provider}) async {
+    final database = await db;
+    await _linkTaxonomy(database, storyUrl, tags: tags, genres: genres, providers: providers, provider: provider);
+  }
+
+  Future<void> _linkTaxonomy(
+    Database database,
+    String storyUrl, {
+    Iterable<String>? tags,
+    Iterable<String>? genres,
+    Iterable<String>? providers,
+    String? provider,
+  }) async {
+    await _ensureStory(database, storyUrl);
+    final tagList = tags == null ? null : _cleanNames(tags);
+    var genreList = genres == null ? null : _cleanNames(genres);
+    var providerList = providers == null ? null : _cleanNames(providers);
+
+    // Les tags d'une histoire correspondent souvent à un genre du site : on les lie.
+    if (tagList != null && genreList == null) {
+      final known = (await _namesOf(database, 'genre')).map((g) => g.toLowerCase()).toSet();
+      genreList = tagList.where((t) => known.contains(t.toLowerCase())).toList();
+    }
+    if (provider != null && provider.isNotEmpty) {
+      final known = await _namesOf(database, 'provider');
+      final match = known.firstWhere(
+        (p) => p.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') == provider.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''),
+        orElse: () => provider,
+      );
+      providerList = {...?(providerList), match}.toList();
+    }
+
+    for (final entry in {'tag': tagList, 'genre': genreList, 'provider': providerList}.entries) {
+      if (entry.value == null) continue;
+      await database.delete('story_taxonomy', where: 'story_url = ? AND kind = ?', whereArgs: [storyUrl, entry.key]);
+      for (final name in entry.value!) {
+        await database.insert('taxonomy', {'kind': entry.key, 'name': name}, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await database.insert('story_taxonomy', {
+          'story_url': storyUrl,
+          'kind': entry.key,
+          'name': name,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
   }
 
   Future<bool> _isFavorite(Database db, String url) async {
