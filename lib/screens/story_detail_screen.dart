@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/catalog.dart';
 import '../models/episode.dart';
@@ -39,6 +40,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   Map<String, int>? _progress;
   Map<String, List<String>> _taxonomy = const {};
   String? _error;
+  int? _failedEpisode;
 
   @override
   void initState() {
@@ -168,16 +170,36 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  String _episodePageUrl(int number) {
+    final uri = Uri.parse(_story.url);
+    final slug = uri.pathSegments.last;
+    final lang = uri.queryParameters['lang'] ?? 'fr-FR';
+    return '${uri.origin}/detail/watch/$slug/$number?lang=${Uri.encodeComponent(lang)}';
+  }
+
+  Future<void> _openEpisodeOnSite(int number) async {
+    final url = _episodePageUrl(number);
+    if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
+      await Process.start('xdg-open', [url]);
+    } else {
+      await InAppBrowser().openUrlRequest(urlRequest: URLRequest(url: WebUri(url)));
+    }
+  }
+
   Future<void> _loadSingleEpisode(int number) async {
     setState(() {
       _loadingEpisode = number;
       _error = null;
+      _failedEpisode = null;
     });
     try {
       final found = await NartodramaService.extract(_story.url, episodeNumber: number);
       if (!mounted) return;
       if (found.isEmpty) {
-        setState(() => _error = 'Épisode $number temporairement indisponible, réessayez');
+        setState(() {
+          _error = 'Épisode $number temporairement indisponible sur le site.';
+          _failedEpisode = number;
+        });
         return;
       }
       await EpisodeCacheService.saveOne(_story.url, found.first);
@@ -188,7 +210,16 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       });
       if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) {
+        final msg = e.toString();
+        final friendly = msg.contains('stream_temporarily_unavailable') || msg.contains('timeout') || msg.contains('Timeout') || msg.contains('délai')
+            ? 'Épisode $number : le site n’a pas pu fournir le flux vidéo pour le moment. Réessayez plus tard ou ouvrez l’épisode sur le site.'
+            : msg.replaceFirst('Exception: ', '');
+        setState(() {
+          _error = friendly;
+          _failedEpisode = number;
+        });
+      }
     } finally {
       if (mounted) setState(() => _loadingEpisode = null);
     }
@@ -324,6 +355,17 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: const TextStyle(color: Colors.red)),
+              if (_failedEpisode != null) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => _openEpisodeOnSite(_failedEpisode!),
+                    icon: const Icon(Icons.open_in_browser, size: 18),
+                    label: Text('Ouvrir l’épisode $_failedEpisode sur le site'),
+                  ),
+                ),
+              ],
             ],
             const SizedBox(height: 24),
             if (_loadingEpisodes) ...[
