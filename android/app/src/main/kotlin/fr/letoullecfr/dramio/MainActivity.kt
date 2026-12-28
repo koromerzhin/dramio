@@ -1,4 +1,4 @@
-package com.koromerzhin.dramio
+package fr.letoullecfr.dramio
 
 import io.flutter.embedding.android.FlutterActivity
 
