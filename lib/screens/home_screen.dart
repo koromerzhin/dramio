@@ -59,7 +59,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final cached = await DatabaseService.instance.getStories();
         if (cached.isNotEmpty) {
           if (!mounted) return;
-          final sorted = [...cached]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+          final sorted = cached.where((s) => !s.isFavorite).toList()
+            ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
           setState(() => _stories = sorted);
           return;
         }
@@ -79,8 +80,10 @@ class _HomeScreenState extends State<HomeScreen> {
       for (final entry in catalog.storyProviders.entries.where((e) => urls.contains(e.key))) {
         await DatabaseService.instance.linkStoryTaxonomy(entry.key, providers: entry.value);
       }
+      final favUrls = (await DatabaseService.instance.getFavorites()).map((s) => s.url).toSet();
       if (!mounted) return;
-      final sorted = [...catalog.stories]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final sorted = catalog.stories.where((s) => !favUrls.contains(s.url)).toList()
+        ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
       setState(() => _stories = sorted);
     } catch (e) {
       if (mounted) { setState(() => _error = e.toString()); }
