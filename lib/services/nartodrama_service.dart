@@ -16,6 +16,20 @@ class NartodramaService {
     }
   }
 
+  static Future<dynamic> _fetchJson(String url) async {
+    final client = HttpClient();
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set('X-Requested-With', 'XMLHttpRequest');
+      final res = await req.close();
+      final body = await res.transform(utf8.decoder).join();
+      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+      return jsonDecode(body);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
   // l'URL finale contenant le slug d'épisodes.
   static Future<String> resolveUrl(String url) async {
@@ -904,47 +918,19 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
   }
 
   static Future<List<Story>> _searchStoriesWithWebView(String query) async {
-    final completer = Completer<List<Story>>();
-    HeadlessInAppWebView? headless;
-    headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
-      onLoadStop: (controller, url) async {
-        if (completer.isCompleted) return;
-        await Future.delayed(const Duration(seconds: 6));
-        if (completer.isCompleted) return;
-        final js = '''
-          const origin = 'https://nartodrama.com';
-          function abs(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return origin+u; return u; }
-          const searchUrl = origin + '/search?q=' + encodeURIComponent(q) + '&limit=50&lang=fr-FR';
-          const r = await fetch(searchUrl, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
-          const data = await r.json();
-          const items = (data && Array.isArray(data.items)) ? data.items : [];
-          return JSON.stringify(items.map(e => ({ title: e.title||'', image: abs(e.poster_url||''), url: abs(e.url||''), description: e.description||'', tags: Array.isArray(e.tags)?e.tags:[] })));
-        ''';
-        try {
-          final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'q': query});
-          final raw = res?.value;
-          final decoded = raw is String ? jsonDecode(raw) : raw;
-          if (decoded is! List) {
-            completer.completeError(Exception('Recherche invalide'));
-            return;
-          }
-          final list = decoded.map((e) => Story(
-            title: e['title'] as String,
-            imageUrl: e['image'] as String,
-            url: e['url'] as String,
-            description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-            tags: (e['tags'] as List?)?.cast<String>() ?? const [],
-          )).toList();
-          completer.complete(list);
-        } catch (e) { completer.completeError(e); }
-      },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
-    );
-    await headless.run();
-    try { return await completer.future.timeout(const Duration(minutes: 2)); }
-    finally { await headless.dispose(); }
+    const origin = 'https://nartodrama.com';
+    final data = await _fetchJson('$origin/search?q=${Uri.encodeComponent(query)}&limit=50&lang=fr-FR');
+    final items = (data is Map && data['items'] is List) ? data['items'] as List : const [];
+    return items.map((e) {
+      final u = (e['url'] as String?) ?? '';
+      return Story(
+        title: (e['title'] as String?) ?? '',
+        imageUrl: (e['poster_url'] as String?) ?? '',
+        url: u.startsWith('http') ? u : '$origin$u',
+        description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+        tags: (e['tags'] as List?)?.cast<String>() ?? const [],
+      );
+    }).toList();
   }
 
   // ---------- Tags ----------
@@ -1337,35 +1323,9 @@ const origin = 'https://nartodrama.com';
   }
 
   static Future<List<Map<String, String>>> _fetchProvidersWithWebView() async {
-    final completer = Completer<List<Map<String, String>>>();
-    HeadlessInAppWebView? headless;
-    headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
-      onLoadStop: (controller, url) async {
-        if (completer.isCompleted) return;
-        await Future.delayed(const Duration(seconds: 6));
-        if (completer.isCompleted) return;
-        final js = r'''
-        (async function() {
-          const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
-          const data = await r.json();
-          const providers = (data && Array.isArray(data.providers)) ? data.providers : [];
-          return JSON.stringify(providers.map(p => ({ key: p.key, label: p.label })));
-        })();
-        ''';
-        try {
-          final raw = await controller.evaluateJavascript(source: js);
-          final decoded = raw is String ? jsonDecode(raw) : raw;
-          final list = (decoded as List).map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
-          completer.complete(list);
-        } catch (e) { completer.completeError(e); }
-      },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
-    );
-    await headless.run();
-    try { return await completer.future.timeout(const Duration(minutes: 2)); }
-    finally { await headless.dispose(); }
+    final data = await _fetchJson('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel');
+    final providers = (data is Map && data['providers'] is List) ? data['providers'] as List : const [];
+    return providers.map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
   }
 
   static Future<List<({String key, String label, List<Story> items})>> fetchProviderSections(String provider) async {
@@ -1447,54 +1407,20 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
   }
 
   static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithWebView(String provider) async {
-    final completer = Completer<List<({String key, String label, List<Story> items})>>();
-    HeadlessInAppWebView? headless;
-    headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
-      onLoadStop: (controller, url) async {
-        if (completer.isCompleted) return;
-        await Future.delayed(const Duration(seconds: 6));
-        if (completer.isCompleted) return;
-        final js = '''
-        (async function(prov) {
-          const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=' + encodeURIComponent(prov), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
-          const data = await r.json();
-          const sections = (data && Array.isArray(data.sections)) ? data.sections : [];
-          return JSON.stringify(sections.map(s => ({
-            key: s.tab_key || '',
-            label: s.tab_label || '',
-            items: (Array.isArray(s.items) ? s.items : []).map(it => ({
-              title: it.title || '',
-              image: (function(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return 'https://nartodrama.com'+u; return u; })(it.poster_url || ''),
-              url: (function(u){ if(!u) return ''; if(u.startsWith('http')) return u; if(u.startsWith('/')) return 'https://nartodrama.com'+u; return u; })(it.watch_url || ''),
-              description: it.description || '',
-              tags: Array.isArray(it.tag_names) ? it.tag_names : [],
-            })),
-          })));
-        })(${jsonEncode(provider)});
-        ''';
-        try {
-          final raw = await controller.evaluateJavascript(source: js);
-          final decoded = raw is String ? jsonDecode(raw) : raw;
-          final list = (decoded as List).map((s) => (
-            key: s['key'] as String,
-            label: s['label'] as String,
-            items: (s['items'] as List).map((e) => Story(
-              title: e['title'] as String,
-              imageUrl: e['image'] as String,
-              url: e['url'] as String,
-              description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-              tags: (e['tags'] as List?)?.cast<String>() ?? const [],
-            )).toList(),
-          )).toList();
-          completer.complete(list);
-        } catch (e) { completer.completeError(e); }
-      },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
-    );
-    await headless.run();
-    try { return await completer.future.timeout(const Duration(minutes: 2)); }
-    finally { await headless.dispose(); }
+    const origin = 'https://nartodrama.com';
+    final data = await _fetchJson('$origin/home/providers/sections?lang=fr-FR&tab-provider=${Uri.encodeComponent(provider)}');
+    final sections = (data is Map && data['sections'] is List) ? data['sections'] as List : const [];
+    String abs(String? u) => u == null || u.isEmpty ? '' : (u.startsWith('http') ? u : '$origin$u');
+    return sections.map((s) => (
+      key: (s['tab_key'] as String?) ?? '',
+      label: (s['tab_label'] as String?) ?? '',
+      items: ((s['items'] as List?) ?? const []).map((e) => Story(
+        title: (e['title'] as String?) ?? '',
+        imageUrl: abs(e['poster_url'] as String?),
+        url: abs(e['watch_url'] as String?),
+        description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+        tags: (e['tag_names'] as List?)?.cast<String>() ?? const [],
+      )).toList(),
+    )).toList();
   }
 }
