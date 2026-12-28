@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/catalog.dart';
@@ -78,9 +79,18 @@ class NartodramaService {
 
   // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
   // l'URL finale contenant le slug d'épisodes.
-  static Future<String> resolveUrl(String url) async {
-    if (url.contains('/detail/watch/')) return withDefaultLang(url);
-    final target = withDefaultLang(url);
+  static const MethodChannel _nativeChannel = MethodChannel('dramio/notifications');
+
+  static Future<String> resolveUrl(String rawUrl) async {
+    final target = withDefaultLang(rawUrl);
+    if (target.contains('/detail/watch/')) return target;
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final resolved = await _nativeChannel.invokeMethod<String>('resolveUrl', {'url': target});
+        if (resolved != null && resolved.isNotEmpty) return resolved;
+      } catch (_) {}
+      return target;
+    }
     try {
       final client = HttpClient();
       final req = await client.getUrl(Uri.parse(target));
@@ -1554,12 +1564,12 @@ const origin = 'https://nartodrama.com';
     return providers.map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
   }
 
-  static Future<List<({String key, String label, List<Story> items})>> fetchProviderSections(String provider) async {
-    if (!kIsWeb && Platform.isLinux) return _fetchProviderSectionsWithNode(provider);
-    return _fetchProviderSectionsWithWebView(provider);
+  static Future<List<({String key, String label, List<Story> items})>> fetchProviderSections(String provider, {String? onlyTab, int page = 1}) async {
+    if (!kIsWeb && Platform.isLinux) return _fetchProviderSectionsWithNode(provider, onlyTab: onlyTab, page: page);
+    return _fetchProviderSectionsWithWebView(provider, onlyTab: onlyTab, page: page);
   }
 
-  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithNode(String provider) async {
+  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithNode(String provider, {String? onlyTab, int page = 1}) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_psections_');
     final scriptPath = '${tmp.path}/psections.js';
     final script = r'''
@@ -1584,6 +1594,8 @@ let exe = null;
 for (const c of exeCandidates) { if (c && fs.existsSync(c)) { exe = c; break; } }
 const origin = 'https://nartodrama.com';
 const provider = process.argv[2];
+const onlyTab = process.argv[3] || '';
+const pageNum = parseInt(process.argv[4] || '1', 10) || 1;
 function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.startsWith('/')) return origin + u; return u; }
 (async () => {
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
@@ -1591,10 +1603,12 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
   const page = await context.newPage();
   for (let __a=0; __a<3; __a++) { try { await page.goto(origin + '/?lang=fr-FR', { waitUntil: 'domcontentloaded', timeout: 90000 }); break; } catch (__e) { if (__a===2) throw __e; await page.waitForTimeout(2000); } }
   await page.waitForTimeout(6000);
-  const data = await page.evaluate(async (prov) => {
-    const r = await fetch('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=' + encodeURIComponent(prov), { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
+  const data = await page.evaluate(async ({ prov, onlyTab, pageNum }) => {
+    let u = 'https://nartodrama.com/home/providers/sections?provider=' + encodeURIComponent(prov) + '&lang=fr-FR&target_lang=fr-FR';
+    if (onlyTab) u += '&only_tab=' + encodeURIComponent(onlyTab) + '&tab_pages%5B' + encodeURIComponent(onlyTab) + '%5D=' + pageNum;
+    const r = await fetch(u, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'include' });
     return r.json();
-  }, provider);
+  }, { prov: provider, onlyTab, pageNum });
   const sections = (data && Array.isArray(data.sections)) ? data.sections : [];
   const out = sections.map(s => ({
     key: s.tab_key || '',
@@ -1613,13 +1627,13 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
 ''';
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath, provider], environment: {
+    final result = await Process.run(node, [scriptPath, provider, onlyTab ?? '', '$page'], environment: {
       'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
     });
     try { tmp.deleteSync(recursive: true); } catch (_) {}
     if (result.exitCode != 0) throw Exception('Sections échouées: ${result.stderr}');
     final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded.map((s) => (
+    final out = decoded.map((s) => (
       key: s['key'] as String,
       label: s['label'] as String,
       items: (s['items'] as List).map((e) => Story(
@@ -1629,12 +1643,17 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
         description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
         tags: (e['tags'] as List?)?.cast<String>() ?? const [],
       )).toList(),
-    )).toList();
+    )).where((s) => s.items.isNotEmpty).toList();
+    return out;
   }
 
-  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithWebView(String provider) async {
+  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithWebView(String provider, {String? onlyTab, int page = 1}) async {
     const origin = 'https://nartodrama.com';
-    final data = await _fetchJsonWithWebView('$origin/home/providers/sections?lang=fr-FR&tab-provider=${Uri.encodeComponent(provider)}');
+    var url = '$origin/home/providers/sections?provider=${Uri.encodeComponent(provider)}&lang=fr-FR&target_lang=fr-FR';
+    if (onlyTab != null && onlyTab.isNotEmpty) {
+      url += '&only_tab=${Uri.encodeComponent(onlyTab)}&tab_pages%5B${Uri.encodeComponent(onlyTab)}%5D=$page';
+    }
+    final data = await _fetchJsonWithWebView(url);
     final sections = (data is Map && data['sections'] is List) ? data['sections'] as List : const [];
     String abs(String? u) => u == null || u.isEmpty ? '' : (u.startsWith('http') ? u : '$origin$u');
     return sections.map((s) => (
@@ -1647,6 +1666,6 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
         description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
         tags: (e['tag_names'] as List?)?.cast<String>() ?? const [],
       )).toList(),
-    )).toList();
+    )).where((s) => s.items.isNotEmpty).toList();
   }
 }

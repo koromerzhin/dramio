@@ -65,6 +65,27 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "resolveUrl" -> {
+                    val target = call.argument<String>("url") ?: ""
+                    thread {
+                        var conn: java.net.HttpURLConnection? = null
+                        var finalUrl = target
+                        try {
+                            val connection = java.net.URL(target).openConnection() as java.net.HttpURLConnection
+                            conn = connection
+                            connection.instanceFollowRedirects = true
+                            connection.connectTimeout = 15000
+                            connection.readTimeout = 15000
+                            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                            connection.responseCode
+                            finalUrl = connection.url.toString()
+                            connection.disconnect()
+                        } catch (_: Exception) {
+                            try { conn?.disconnect() } catch (_: Exception) {}
+                        }
+                        Handler(Looper.getMainLooper()).post { result.success(finalUrl) }
+                    }
+                }
                 else -> result.notImplemented()
             }
         }

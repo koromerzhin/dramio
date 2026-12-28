@@ -100,15 +100,15 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     }
   }
 
-  Future<void> _loadProviders() async {
-    setState(() => _loadingProviders = true);
+  Future<void> _loadProviders({bool silent = false}) async {
+    if (!silent) setState(() => _loadingProviders = true);
     try {
       final r = await NartodramaService.fetchProviders();
       if (mounted) setState(() => _providers = r);
     } catch (e) {
       debugPrint('providers load failed: $e');
     } finally {
-      if (mounted) setState(() => _loadingProviders = false);
+      if (mounted && !silent) setState(() => _loadingProviders = false);
     }
   }
 
@@ -263,9 +263,30 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     });
     try {
       final r = await NartodramaService.fetchProviderSections(key);
-      if (mounted) setState(() => _sections = r);
+      if (mounted && _selectedProvider == key) setState(() => _sections = r);
+    } catch (e) {
+      debugPrint('sections load failed: $e');
     } finally {
-      if (mounted) setState(() => _loadingSections = false);
+      if (mounted && _selectedProvider == key) setState(() => _loadingSections = false);
+    }
+  }
+
+  void _closeProvider() {
+    setState(() {
+      _selectedProvider = null;
+      _selectedProviderLabel = null;
+      _sections = [];
+    });
+  }
+
+  Future<void> _refreshSections() async {
+    final key = _selectedProvider;
+    if (key == null) return;
+    try {
+      final r = await NartodramaService.fetchProviderSections(key);
+      if (mounted && _selectedProvider == key) setState(() => _sections = r);
+    } catch (e) {
+      debugPrint('sections refresh failed: $e');
     }
   }
 
@@ -464,56 +485,207 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
 
   Widget _buildProvidersTab() {
     if (_selectedProvider != null) {
-      return Column(
-        children: [
-          ListTile(
-            leading: const Icon(Icons.arrow_back),
-            title: Text(_selectedProviderLabel ?? _selectedProvider!),
-            onTap: () => setState(() {
-              _selectedProvider = null;
-              _sections = [];
-            }),
-          ),
-          if (_loadingSections) const LinearProgressIndicator(),
-          Expanded(
-            child: _sections.isEmpty
-                ? const Center(child: Text('Aucun résultat'))
-                : DefaultTabController(
-                    length: _sections.length,
-                    child: Column(
-                      children: [
-                        TabBar(
-                          isScrollable: true,
-                          tabs: _sections.map((s) => Tab(text: s.label)).toList(),
-                        ),
-                        Expanded(
-                          child: TabBarView(
-                            children: _sections.map((s) {
-                              return StoryGrid(
-                                stories: s.items,
-                                onTap: (i) => selectedStoryNotifier.value = s.items[i],
-                              );
-                            }).toList(),
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) _closeProvider();
+        },
+        child: Column(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.arrow_back),
+              title: Text(_selectedProviderLabel ?? _selectedProvider!),
+              onTap: _closeProvider,
+            ),
+            if (_loadingSections) const LinearProgressIndicator(),
+            Expanded(
+              child: _sections.isEmpty
+                  ? RefreshIndicator(
+                      onRefresh: _refreshSections,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        children: [
+                          SizedBox(
+                            height: 320,
+                            child: Center(
+                              child: Text(
+                                _loadingSections ? 'Chargement…' : 'Aucune section disponible pour ce fournisseur',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    )
+                  : DefaultTabController(
+                      key: ValueKey(_sections.map((e) => e.key).join(',')),
+                      length: _sections.length,
+                      child: Column(
+                        children: [
+                          TabBar(
+                            isScrollable: true,
+                            tabs: _sections.map((s) => Tab(text: s.label)).toList(),
+                          ),
+                          Expanded(
+                            child: TabBarView(
+                              children: _sections.map((s) {
+                                return _ProviderSectionGrid(
+                                  key: ValueKey(s.key),
+                                  providerKey: _selectedProvider!,
+                                  sectionKey: s.key,
+                                  initialItems: s.items,
+                                  onToggleFavorite: _toggleFavorite,
+                                );
+                              }).toList(),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-          ),
-        ],
+            ),
+          ],
+        ),
       );
     }
     if (_loadingProviders) return const Center(child: CircularProgressIndicator());
-    return ListView.builder(
-      itemCount: _providers.length,
-      itemBuilder: (ctx, i) {
-        final p = _providers[i];
-        return ListTile(
-          title: Text(p['label']!),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _openProvider(p['key']!, p['label']!),
-        );
-      },
+    return RefreshIndicator(
+      onRefresh: () => _loadProviders(silent: true),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: _providers.length,
+        itemBuilder: (ctx, i) {
+          final p = _providers[i];
+          return ListTile(
+            title: Text(p['label']!),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openProvider(p['key']!, p['label']!),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ProviderSectionGrid extends StatefulWidget {
+  const _ProviderSectionGrid({
+    super.key,
+    required this.providerKey,
+    required this.sectionKey,
+    required this.initialItems,
+    required this.onToggleFavorite,
+  });
+
+  final String providerKey;
+  final String sectionKey;
+  final List<Story> initialItems;
+  final Future<void> Function(Story story) onToggleFavorite;
+
+  @override
+  State<_ProviderSectionGrid> createState() => _ProviderSectionGridState();
+}
+
+class _ProviderSectionGridState extends State<_ProviderSectionGrid> {
+  late List<Story> _items;
+  final _scroll = ScrollController();
+  int _page = 1;
+  bool _loading = false;
+  bool _hasMore = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _items = List<Story>.from(widget.initialItems);
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll.removeListener(_onScroll);
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_loading || !_hasMore || !_scroll.hasClients) return;
+    if (_scroll.position.extentAfter < 300) _loadMore();
+  }
+
+  Future<void> _refresh() async {
+    if (_loading) return;
+    setState(() => _loading = true);
+    try {
+      final r = await NartodramaService.fetchProviderSections(widget.providerKey, onlyTab: widget.sectionKey, page: 1);
+      final items = r.isEmpty ? const <Story>[] : r.first.items;
+      if (mounted) {
+        setState(() {
+          if (items.isNotEmpty) {
+            _items = items;
+            _page = 1;
+            _hasMore = true;
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || !_hasMore) return;
+    setState(() => _loading = true);
+    try {
+      final r = await NartodramaService.fetchProviderSections(widget.providerKey, onlyTab: widget.sectionKey, page: _page + 1);
+      final fetched = r.isEmpty ? const <Story>[] : r.first.items;
+      if (mounted) {
+        setState(() {
+          final urls = _items.map((s) => s.url).toSet();
+          final fresh = fetched.where((s) => urls.add(s.url)).toList();
+          if (fetched.isEmpty || fresh.isEmpty) {
+            _hasMore = false;
+          } else {
+            _items = [..._items, ...fresh];
+            _page++;
+          }
+        });
+      }
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _handleLongPress(int i) async {
+    final s = _items[i];
+    setState(() {
+      _items = _items.map((e) => e.url == s.url ? e.copyWith(isFavorite: !s.isFavorite) : e).toList();
+    });
+    await widget.onToggleFavorite(s);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: Column(
+        children: [
+          Expanded(
+            child: StoryGrid(
+              stories: _items,
+              controller: _scroll,
+              onTap: (i) => selectedStoryNotifier.value = _items[i],
+              onLongPress: _handleLongPress,
+            ),
+          ),
+          if (_loading)
+            const LinearProgressIndicator()
+          else if (!_hasMore)
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: Text('Tous les résultats sont affichés', style: Theme.of(context).textTheme.bodySmall),
+            ),
+        ],
+      ),
     );
   }
 }
