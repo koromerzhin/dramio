@@ -321,22 +321,30 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             ],
             if (episodeCount > 0) ...[
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
-                  const Spacer(),
-                  if (_episodes.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: () => _exportM3u(),
-                      icon: const Icon(Icons.playlist_play, size: 18),
-                      label: const Text('M3U'),
-                    )
-                  else
-                    TextButton.icon(
-                      onPressed: _loadingEpisodes || _loadingEpisode != null ? null : _loadEpisodes,
-                      icon: const Icon(Icons.download, size: 18),
-                      label: const Text('Tout charger'),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
+                  ),
+                  Wrap(
+                    children: [
+                      if (_episodes.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: () => _exportM3u(),
+                          icon: const Icon(Icons.playlist_play, size: 18),
+                          label: const Text('M3U'),
+                        ),
+                      if (_episodes.length < episodeCount)
+                        TextButton.icon(
+                          onPressed: _loadingEpisodes || _loadingEpisode != null ? null : _loadEpisodes,
+                          icon: const Icon(Icons.download, size: 18),
+                          label: const Text('Tout charger'),
+                        ),
+                    ],
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
