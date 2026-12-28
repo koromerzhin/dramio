@@ -377,20 +377,9 @@ class DatabaseService {
 
   // --- Episodes ---
   Future<void> saveEpisodes(String storyUrl, List<Episode> episodes) async {
-    final database = await db;
-    await _ensureStory(database, storyUrl);
-    await database.delete('episodes', where: 'story_url = ?', whereArgs: [storyUrl]);
-    final batch = database.batch();
     for (final e in episodes) {
-      batch.insert('episodes', {
-        'story_url': storyUrl,
-        'number': e.number,
-        'title': e.title,
-        'url': e.url,
-        'watched': 0,
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
+      await saveEpisode(storyUrl, e);
     }
-    await batch.commit(noResult: true);
   }
 
   Future<void> saveEpisode(String storyUrl, Episode episode) async {

@@ -29,6 +29,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   late Story _story;
   bool _loadingDetail = false;
   bool _loadingCount = false;
+  bool _refreshingAll = false;
   bool _loadingEpisodes = false;
   bool _cancelled = false;
   int? _loadingEpisode;
@@ -118,15 +119,15 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (mounted) setState(() => _isFavorite = !_isFavorite);
   }
 
-  Future<void> _applyDetail(StoryDetail detail) async {
+  Future<void> _applyDetail(StoryDetail detail, {bool force = false}) async {
     final s = detail.story;
     final merged = _story.copyWith(
       // '' = fetched but empty, avoids refetching stories with no description.
-      description: _story.description ?? (s.description ?? ''),
-      tags: _story.tags.isNotEmpty ? _story.tags : s.tags,
+      description: force ? (s.description ?? '') : (_story.description ?? (s.description ?? '')),
+      tags: force ? s.tags : (_story.tags.isNotEmpty ? _story.tags : s.tags),
       episodeCount: s.episodeCount ?? _story.episodeCount,
-      imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : s.imageUrl,
-      title: _story.title.isNotEmpty ? _story.title : s.title,
+      imageUrl: (force && s.imageUrl.isNotEmpty) ? s.imageUrl : (_story.imageUrl.isNotEmpty ? _story.imageUrl : s.imageUrl),
+      title: (force && s.title.isNotEmpty) ? s.title : (_story.title.isNotEmpty ? _story.title : s.title),
     );
     await DatabaseService.instance.saveTaxonomy('tag', detail.tags);
     await DatabaseService.instance.saveTaxonomy('genre', detail.genres);
@@ -147,6 +148,34 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loadingDetail = false);
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    if (_refreshingAll) return;
+    setState(() {
+      _refreshingAll = true;
+      _loadingDetail = true;
+      _error = null;
+    });
+    try {
+      final detail = await NartodramaService.fetchStoryDetail(_story.url);
+      await _applyDetail(detail, force: true);
+      await _loadCachedEpisodes();
+      await _loadFavorite();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Données mises à jour — ${_story.episodeCount ?? '?'} épisodes')),
+      );
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _refreshingAll = false;
+          _loadingDetail = false;
+        });
+      }
     }
   }
 
@@ -257,7 +286,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         },
       );
       if (!mounted || _cancelled) return;
-      setState(() => _episodes = episodes);
+      final merged = {for (final e in _episodes) e.number: e, for (final e in episodes) e.number: e}.values.toList()
+        ..sort((a, b) => a.number.compareTo(b.number));
+      setState(() => _episodes = merged);
       await EpisodeCacheService.save(_story.url, episodes);
       _loadWatched();
       if (await FavoritesService.isFavorite(_story.url)) {
@@ -281,6 +312,13 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             : null,
         title: Text(_story.title),
         actions: [
+          IconButton(
+            icon: _refreshingAll
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.refresh),
+            tooltip: 'Mettre à jour les données et les épisodes',
+            onPressed: _refreshingAll ? null : _refreshAll,
+          ),
           IconButton(
             icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
             tooltip: _isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
