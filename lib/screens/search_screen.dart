@@ -67,6 +67,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     try {
       final r = await NartodramaService.fetchTags();
       if (mounted) setState(() => _tags = r);
+    } catch (e) {
+      debugPrint('tags load failed: $e');
     } finally {
       if (mounted) setState(() => _loadingTags = false);
     }
@@ -77,6 +79,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     try {
       final r = await NartodramaService.fetchGenres();
       if (mounted) setState(() => _genres = r);
+    } catch (e) {
+      debugPrint('genres load failed: $e');
     } finally {
       if (mounted) setState(() => _loadingGenres = false);
     }

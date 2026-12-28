@@ -10,6 +10,12 @@ import '../models/episode.dart';
 import '../models/story.dart';
 
 class NartodramaService {
+  static void _failMainFrameError<T>(Completer<T> completer, WebResourceRequest request, WebResourceError error) {
+    if (request.isForMainFrame != false && !completer.isCompleted) {
+      completer.completeError(Exception('WebView error: ${error.description}'));
+    }
+  }
+
   // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
   // l'URL finale contenant le slug d'épisodes.
   static Future<String> resolveUrl(String url) async {
@@ -315,11 +321,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
           completer.completeError(e);
         }
       },
-      onReceivedError: (controller, request, error) {
-        if (!completer.isCompleted) {
-          completer.completeError(Exception('WebView error: ${error.description}'));
-        }
-      },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
 
     await headless.run();
@@ -606,11 +608,7 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
           completer.completeError(e);
         }
       },
-      onReceivedError: (controller, request, error) {
-        if (!completer.isCompleted) {
-          completer.completeError(Exception('WebView error: ${error.description}'));
-        }
-      },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try {
@@ -815,11 +813,7 @@ const inputUrl = process.argv[2];
           completer.completeError(e);
         }
       },
-      onReceivedError: (controller, request, error) {
-        if (!completer.isCompleted) {
-          completer.completeError(Exception('WebView error: ${error.description}'));
-        }
-      },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try {
@@ -946,7 +940,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
       },
-      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try { return await completer.future.timeout(const Duration(minutes: 2)); }
@@ -1049,7 +1043,7 @@ const origin = 'https://nartodrama.com';
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
       },
-      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try { return await completer.future.timeout(const Duration(minutes: 2)); }
@@ -1152,7 +1146,7 @@ const origin = 'https://nartodrama.com';
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
       },
-      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try { return await completer.future.timeout(const Duration(minutes: 2)); }
@@ -1279,7 +1273,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
       },
-      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try { return await completer.future.timeout(const Duration(minutes: 2)); }
@@ -1367,7 +1361,7 @@ const origin = 'https://nartodrama.com';
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
       },
-      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try { return await completer.future.timeout(const Duration(minutes: 2)); }
@@ -1497,7 +1491,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
           completer.complete(list);
         } catch (e) { completer.completeError(e); }
       },
-      onReceivedError: (controller, request, error) { if (!completer.isCompleted) completer.completeError(Exception('WebView error: ${error.description}')); },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try { return await completer.future.timeout(const Duration(minutes: 2)); }
