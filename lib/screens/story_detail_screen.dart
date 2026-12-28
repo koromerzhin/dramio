@@ -210,7 +210,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final episodeCount = _episodes.isNotEmpty ? _episodes.length : (_story.episodeCount ?? 0);
+    final episodeCount = _story.episodeCount ?? _episodes.length;
     return Scaffold(
       appBar: AppBar(
         leading: widget.onClose != null
