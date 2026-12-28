@@ -258,6 +258,26 @@ class DatabaseService {
     await batch.commit(noResult: true);
   }
 
+  Future<void> saveEpisode(String storyUrl, Episode episode) async {
+    final database = await db;
+    await _ensureStory(database, storyUrl);
+    final updated = await database.update(
+      'episodes',
+      {'title': episode.title, 'url': episode.url},
+      where: 'story_url = ? AND number = ?',
+      whereArgs: [storyUrl, episode.number],
+    );
+    if (updated == 0) {
+      await database.insert('episodes', {
+        'story_url': storyUrl,
+        'number': episode.number,
+        'title': episode.title,
+        'url': episode.url,
+        'watched': 0,
+      });
+    }
+  }
+
   Future<List<Episode>> loadEpisodes(String storyUrl) async {
     final database = await db;
     final rows = await database.query('episodes', where: 'story_url = ?', whereArgs: [storyUrl], orderBy: 'number ASC');

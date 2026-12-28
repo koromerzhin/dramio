@@ -27,6 +27,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   late Story _story;
   bool _loadingDetail = false;
   bool _loadingEpisodes = false;
+  int? _loadingEpisode;
   List<Episode> _episodes = const [];
   int _episodeDone = 0;
   int _episodeTotal = 0;
@@ -125,10 +126,34 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  Future<void> _loadSingleEpisode(int number) async {
+    setState(() {
+      _loadingEpisode = number;
+      _error = null;
+    });
+    try {
+      final found = await NartodramaService.extract(_story.url, episodeNumber: number);
+      if (!mounted) return;
+      if (found.isEmpty) {
+        setState(() => _error = 'Épisode $number introuvable');
+        return;
+      }
+      await EpisodeCacheService.saveOne(_story.url, found.first);
+      if (!mounted) return;
+      setState(() {
+        _episodes = [..._episodes.where((e) => e.number != found.first.number), ...found]
+          ..sort((a, b) => a.number.compareTo(b.number));
+      });
+      if (_isFavorite) await _exportM3u(silent: true);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loadingEpisode = null);
+    }
+  }
+
   Future<void> _loadEpisodes() async {
-    final cached = await EpisodeCacheService.load(_story.url);
-    if (cached != null && cached.isNotEmpty) {
-      if (mounted) setState(() => _episodes = cached);
+    if (_episodes.isNotEmpty && _episodes.length >= (_story.episodeCount ?? 0)) {
       if (_isFavorite) await _exportM3u(silent: true);
       return;
     }
@@ -266,9 +291,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                     )
                   else
                     TextButton.icon(
-                      onPressed: _loadingEpisodes ? null : _loadEpisodes,
+                      onPressed: _loadingEpisodes || _loadingEpisode != null ? null : _loadEpisodes,
                       icon: const Icon(Icons.download, size: 18),
-                      label: const Text('Charger'),
+                      label: const Text('Tout charger'),
                     ),
                 ],
               ),
@@ -279,21 +304,22 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                 itemCount: episodeCount,
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (ctx, i) {
-                  if (i >= _episodes.length) {
+                  final number = i + 1;
+                  final ep = _episodes.where((e) => e.number == number).firstOrNull;
+                  if (ep == null) {
                     return ListTile(
-                      leading: CircleAvatar(child: Text('${i + 1}')),
-                      title: Text('Épisode ${i + 1}'),
-                      trailing: _loadingEpisodes
+                      leading: CircleAvatar(child: Text('$number')),
+                      title: Text('Épisode $number'),
+                      trailing: _loadingEpisode == number
                           ? const SizedBox(
                               width: 20,
                               height: 20,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : const Icon(Icons.download_outlined),
-                      onTap: _loadingEpisodes ? null : _loadEpisodes,
+                      onTap: _loadingEpisodes || _loadingEpisode != null ? null : () => _loadSingleEpisode(number),
                     );
                   }
-                  final ep = _episodes[i];
                   final watched = _watched.contains(ep.url);
                   return ListTile(
                     leading: watched

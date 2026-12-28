@@ -25,17 +25,17 @@ class NartodramaService {
     }
   }
 
-  static Future<List<Episode>> extract(String seriesUrl, {void Function(int done, int total)? onProgress}) async {
+  static Future<List<Episode>> extract(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress}) async {
     final resolved = await resolveUrl(seriesUrl);
     if (!kIsWeb && Platform.isLinux) {
-      return _extractWithNodeRuntime(resolved, onProgress: onProgress);
+      return _extractWithNodeRuntime(resolved, episodeNumber: episodeNumber, onProgress: onProgress);
     }
-    return _extractWithWebView(resolved);
+    return _extractWithWebView(resolved, episodeNumber: episodeNumber);
   }
 
   // ---------- Linux : extraction via Playwright (runtime Node) ----------
   // Pas de fichier externe : le script est généré à la volée par l'app.
-  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl, {void Function(int done, int total)? onProgress}) async {
+  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress}) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_');
     final scriptPath = '${tmp.path}/extract.js';
 
@@ -98,12 +98,12 @@ async function runChunk(startEp, endEp, total) {
   return results;
 }
 
+const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
 (async () => {
-  // get total first
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
   const page = await context.newPage();
-  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
+  const startUrl = `${origin}/detail/watch/${slug}/${single || 1}?lang=${encodeURIComponent(lang)}`;
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
@@ -112,6 +112,13 @@ async function runChunk(startEp, endEp, total) {
   let j = i;
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   const token = html.slice(i, j);
+  if (single) {
+    const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
+    const one = await page.evaluate(async (u, ep) => { try { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); if (d && d.play_url) return { ep, url: d.play_url }; } catch (e) {} return null; }, apiUrl, single);
+    await browser.close();
+    console.log(JSON.stringify(one ? [one] : []));
+    return;
+  }
   const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}`;
   const total = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); return d.current_count || d.new_count || d.api_count; }, countUrl);
   await browser.close();
@@ -132,7 +139,7 @@ async function runChunk(startEp, endEp, total) {
     final node = await _findNode();
     final proc = await Process.start(
       node,
-      [scriptPath, seriesUrl],
+      [scriptPath, seriesUrl, if (episodeNumber != null) '$episodeNumber'],
       environment: {
         'NODE_PATH': [
           '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
@@ -182,7 +189,7 @@ async function runChunk(startEp, endEp, total) {
   }
 
   // ---------- Autres plateformes : WebView ----------
-  static Future<List<Episode>> _extractWithWebView(String seriesUrl) async {
+  static Future<List<Episode>> _extractWithWebView(String seriesUrl, {int? episodeNumber}) async {
     final uri = Uri.parse(seriesUrl);
     final m = RegExp(r'/detail/watch/([^/]+)').firstMatch(uri.path);
     if (m == null) {
@@ -191,7 +198,7 @@ async function runChunk(startEp, endEp, total) {
     final slug = Uri.decodeComponent(m.group(1)!);
     final lang = uri.queryParameters['lang'] ?? 'fr-FR';
     final origin = '${uri.scheme}://${uri.host}';
-    final startUrl = '$origin/detail/watch/$slug/1?lang=${Uri.encodeComponent(lang)}';
+    final startUrl = '$origin/detail/watch/$slug/${episodeNumber ?? 1}?lang=${Uri.encodeComponent(lang)}';
 
     final completer = Completer<List<Episode>>();
     HeadlessInAppWebView? headless;
@@ -218,6 +225,15 @@ async function runChunk(startEp, endEp, total) {
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   const token = html.slice(i, j);
   const origin = location.origin;
+  if (typeof episodeNumber === 'number') {
+    const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slug) + '/' + episodeNumber + '/refresh-source?lang=' + encodeURIComponent(lang) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
+    try {
+      const r = await fetch(apiUrl, {credentials:'include'});
+      const data = await r.json();
+      if (data && data.play_url) return JSON.stringify({total: 1, results: [{ep: episodeNumber, url: data.play_url}]});
+    } catch (e) {}
+    return JSON.stringify({total: 1, results: []});
+  }
   const countUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slug) + '/check-new-episodes?lang=' + encodeURIComponent(lang);
   let countRes;
   try { countRes = await fetch(countUrl, {credentials:'include'}); }
@@ -239,7 +255,7 @@ async function runChunk(startEp, endEp, total) {
 ''';
 
         try {
-          final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'slug': slug, 'lang': lang});
+          final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'slug': slug, 'lang': lang, 'episodeNumber': episodeNumber});
           final raw = res?.value;
           final decoded = raw is String ? jsonDecode(raw) : raw;
           if (decoded is Map && decoded['error'] != null) {
