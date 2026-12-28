@@ -30,17 +30,19 @@ class _HomeScreenState extends State<HomeScreen> {
     await DatabaseService.instance.addRecent(story.url);
   }
 
-  Future<void> _loadStories() async {
+  Future<void> _loadStories({bool force = false}) async {
     setState(() {
       _loadingStories = true;
       _error = null;
     });
     try {
-      final cached = await DatabaseService.instance.getStories();
-      if (cached.isNotEmpty) {
-        if (!mounted) return;
-        setState(() => _stories = cached);
-        return;
+      if (!force) {
+        final cached = await DatabaseService.instance.getStories();
+        if (cached.isNotEmpty) {
+          if (!mounted) return;
+          setState(() => _stories = cached);
+          return;
+        }
       }
       final stories = await NartodramaService.fetchStories();
       if (!mounted) return;
@@ -68,6 +70,11 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('ShowDrama'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Mettre à jour le catalogue',
+            onPressed: _loadingStories ? null : () => _loadStories(force: true),
+          ),
           IconButton(
             icon: const Icon(Icons.help_outline),
             tooltip: 'Aide',
