@@ -16,6 +16,22 @@ class NartodramaService {
     }
   }
 
+  // Empêche les requêtes prefetch refresh-source lancées par le JS de la page de
+  // provoquer des verrous anti-spam (429 refresh_source_in_progress) côté serveur.
+  static WebResourceResponse? _blockPrefetchResponse(String url) {
+    if (url.contains('/refresh-source') && !url.contains('app_req=1')) {
+      return WebResourceResponse(
+        contentType: 'application/json',
+        contentEncoding: 'utf-8',
+        statusCode: 200,
+        reasonPhrase: 'OK',
+        headers: const {'Access-Control-Allow-Origin': '*'},
+        data: Uint8List.fromList(utf8.encode('{"ok":false,"message":"prefetch_disabled"}')),
+      );
+    }
+    return null;
+  }
+
   // Sur mobile, charge une page minimaliste du domaine pour obtenir l'origine
   // (évite Cloudflare sur la home) puis appelle les endpoints JSON via le stack
   // réseau Android/WebView (gère l'IPv4 quand Dart HttpClient échoue en IPv6).
@@ -125,18 +141,15 @@ function extractToken(html) {
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   return html.slice(i, j);
 }
-async function fetchPlayUrl(page, apiUrl) {
-  return page.evaluate(async (u) => {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
-    try {
-      const res = await fetch(u, { credentials: 'include', cache: 'no-store', signal: ctrl.signal, headers: { Accept: 'application/json' } });
-      const d = await res.json();
-      if (d && d.play_url) return { url: d.play_url };
-      return { error: (d && d.message) || ('HTTP ' + res.status) };
-    } catch (e) { return { error: String(e).indexOf('abort') >= 0 ? 'timeout' : String(e) }; }
-    finally { clearTimeout(timer); }
-  }, apiUrl);
+async function fetchPlayUrl(context, apiUrl) {
+  try {
+    const sep = apiUrl.indexOf('?') >= 0 ? '&' : '?';
+    const res = await context.request.get(apiUrl + sep + 'app_req=1', { headers: { Accept: 'application/json' }, timeout: 65000 });
+    const st = res.status();
+    const d = await res.json().catch(() => ({}));
+    if (st === 200 && d && d.play_url) return { url: d.play_url };
+    return { error: (d && d.message) || ('HTTP ' + st), status: st, retryAfter: Number(d && d.retry_after_seconds) || 0 };
+  } catch (e) { return { error: 'timeout', status: 0, retryAfter: 0 }; }
 }
 async function gateUnlock(page) {
   try {
@@ -166,18 +179,33 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     const html = await page.content();
     const items = parseEmbeddedItems(html);
     if (single) {
-      const hit = items.find(x => Number(x.route_episode_number || x.number) === single && x.play_url);
-      if (hit) { console.log(JSON.stringify([{ ep: single, url: hit.play_url }])); return; }
+      const hit = items.find(x => Number(x.route_episode_number || x.number) === single && (x.play_url || x.direct_play_url));
+      if (hit) { console.log(JSON.stringify([{ ep: single, url: hit.play_url || hit.direct_play_url }])); return; }
       const token = extractToken(html);
       if (!token) { console.error('EPISODE_ERROR token not found'); console.log('[]'); return; }
       await gateUnlock(page);
+      // Close page so site prefetch doesn't trigger backend anti-storm locks (429).
+      await page.close().catch(() => {});
       const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
+      const t0 = Date.now();
       let lastErr = 'réponse vide';
-      for (let a = 0; a < 3; a++) {
-        const r = await fetchPlayUrl(page, apiUrl);
+      let transient = 0;
+      while (Date.now() - t0 < 110000) {
+        const r = await fetchPlayUrl(context, apiUrl);
         if (r && r.url) { console.log(JSON.stringify([{ ep: single, url: r.url }])); return; }
         lastErr = (r && r.error) || lastErr;
-        if (a < 2) await page.waitForTimeout(2000);
+        if (r && r.status === 429) {
+          const wait = Math.max(2000, (r.retryAfter || 3) * 1000);
+          await new Promise(res => setTimeout(res, Math.min(wait, Math.max(1000, 110000 - (Date.now() - t0)))));
+          continue;
+        }
+        if (r && (r.error === 'stream_temporarily_unavailable' || r.status === 0 || r.status >= 500)) {
+          transient++;
+          const backoff = Math.min(20000, 10000 * Math.pow(2, Math.min(transient - 1, 2)));
+          await new Promise(res => setTimeout(res, Math.min(backoff, Math.max(500, 110000 - (Date.now() - t0)))));
+          continue;
+        }
+        break;
       }
       console.error('EPISODE_ERROR', lastErr);
       console.log('[]');
@@ -186,9 +214,10 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     const all = [];
     for (const it of items) {
       const n = Number(it.route_episode_number || it.number);
-      if (n > 0 && it.play_url) {
-        all.push({ ep: n, url: it.play_url });
-        console.log('EPISODE ' + JSON.stringify({ ep: n, url: it.play_url }));
+      const pu = it.play_url || it.direct_play_url;
+      if (n > 0 && pu) {
+        all.push({ ep: n, url: pu });
+        console.log('EPISODE ' + JSON.stringify({ ep: n, url: pu }));
       }
     }
     if (all.length < items.length || items.length === 0) {
@@ -273,7 +302,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     );
     int exitCode;
     try {
-      exitCode = await proc.exitCode.timeout(Duration(seconds: episodeNumber != null ? 90 : 600));
+      exitCode = await proc.exitCode.timeout(Duration(seconds: episodeNumber != null ? 135 : 600));
     } on TimeoutException {
       proc.kill();
       _runningExtract = null;
@@ -334,6 +363,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         javaScriptEnabled: true,
         userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       ),
+      shouldInterceptRequest: (controller, request) async => _blockPrefetchResponse(request.url.toString()),
       onLoadStop: (controller, url) async {
         if (completer.isCompleted) return;
         await Future.delayed(const Duration(seconds: 6));
@@ -350,7 +380,8 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   const results = [];
   for (const it of items) {
     const n = Number(it.route_episode_number || it.number);
-    if (n > 0 && it.play_url) results.push({ ep: n, url: it.play_url });
+    const pu = it.play_url || it.direct_play_url;
+    if (n > 0 && pu) results.push({ ep: n, url: pu });
   }
   if (results.length > 0 && results.length >= items.length) {
     return JSON.stringify({ total: items.length, results });
@@ -438,6 +469,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
             javaScriptEnabled: true,
             userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           ),
+          shouldInterceptRequest: (controller, request) async => _blockPrefetchResponse(request.url.toString()),
           onLoadStop: (controller, url) async {
             if (completer.isCompleted) return;
             await Future.delayed(const Duration(seconds: 3));
@@ -451,8 +483,8 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   let items = [];
   const m = html.match(/const episodeItemsRaw\s*=\s*(\[[^\n]*\]);/);
   if (m) { try { items = JSON.parse(m[1]); } catch (e) {} }
-  const hit = items.find(x => Number(x.route_episode_number || x.number) === epNum && x.play_url);
-  if (hit) return JSON.stringify({ url: hit.play_url });
+  const hit = items.find(x => Number(x.route_episode_number || x.number) === epNum && (x.play_url || x.direct_play_url));
+  if (hit) return JSON.stringify({ url: hit.play_url || hit.direct_play_url });
   const tm = html.match(/refreshSourceContextToken\s*=\s*"([^"]+)"/);
   let token = tm ? tm[1] : '';
   if (!token) {
@@ -469,19 +501,34 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       await fetch('/player/ads/gate-unlock', { method: 'POST', credentials: 'same-origin', headers: Object.assign({ 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, csrf), body: JSON.stringify({ token: gm[1] }) });
     } catch (e) {}
   }
-  const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/' + epNum + '/refresh-source?lang=' + encodeURIComponent(langVal) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
+  const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/' + epNum + '/refresh-source?lang=' + encodeURIComponent(langVal) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1&app_req=1';
+  const t0 = Date.now();
   let lastErr = 'reponse vide';
-  for (let a = 0; a < 3; a++) {
+  let transient = 0;
+  while (Date.now() - t0 < 95000) {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 12000);
+    const timer = setTimeout(() => ctrl.abort(), 60000);
     try {
       const r = await fetch(apiUrl, { credentials: 'include', cache: 'no-store', signal: ctrl.signal, headers: { Accept: 'application/json' } });
-      const data = await r.json();
-      if (data && data.play_url) return JSON.stringify({ url: data.play_url });
+      const data = await r.json().catch(() => ({}));
+      if (r.status === 200 && data && data.play_url) return JSON.stringify({ url: data.play_url });
       lastErr = (data && data.message) || ('HTTP ' + r.status);
-    } catch (e) { lastErr = String(e).indexOf('Abort') >= 0 ? 'timeout' : String(e); }
-    finally { clearTimeout(timer); }
-    if (a < 2) await new Promise(r => setTimeout(r, 2000));
+      if (r.status === 429) {
+        const wait = Math.max(2000, (Number(data.retry_after_seconds) || 3) * 1000);
+        await new Promise(res => setTimeout(res, Math.min(wait, Math.max(500, 95000 - (Date.now() - t0)))));
+        continue;
+      }
+      if (lastErr === 'stream_temporarily_unavailable' || r.status >= 500) {
+        transient++;
+        const backoff = Math.min(20000, 10000 * Math.pow(2, Math.min(transient - 1, 2)));
+        await new Promise(res => setTimeout(res, Math.min(backoff, Math.max(500, 95000 - (Date.now() - t0)))));
+        continue;
+      }
+      break;
+    } catch (e) {
+      lastErr = 'timeout';
+      await new Promise(res => setTimeout(res, 2000));
+    } finally { clearTimeout(timer); }
   }
   return JSON.stringify({ error: lastErr });
 '''.replaceAll('__SLUG__', jsonEncode(slug)).replaceAll('__LANG__', jsonEncode(lang)).replaceAll('__EP__', '$episodeNumber');
@@ -497,7 +544,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
           onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
         );
         await headless.run();
-        final result = await completer.future.timeout(const Duration(seconds: 75));
+        final result = await completer.future.timeout(const Duration(seconds: 115));
         final u = result['url'] as String?;
         if (u != null && u.isNotEmpty) {
           return [Episode(number: episodeNumber, url: u)];
