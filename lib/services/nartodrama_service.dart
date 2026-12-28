@@ -117,7 +117,7 @@ async function runChunk(startEp, endEp, total) {
   const page = await context.newPage();
   await page.exposeFunction('reportProgress', (ep,total) => { console.error('PROGRESS', ep, total); });
   await page.exposeFunction('reportEpisode', (item) => { console.log('EPISODE ' + JSON.stringify(item)); });
-  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}>`;
+  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
@@ -129,7 +129,7 @@ async function runChunk(startEp, endEp, total) {
   const results = await page.evaluate(async ({origin, slug, lang, token, startEp, endEp, total}) => {
     const out = [];
     for (let ep = startEp; ep <= endEp; ep++) {
-      const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}>&rs_ctx=${encodeURIComponent(token)}&force=1`;
+      const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
       try {
         const r = await fetch(apiUrl, { credentials: 'include' });
         const data = await r.json();
@@ -149,7 +149,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
   const page = await context.newPage();
-  const startUrl = `${origin}/detail/watch/${slug}/${single || 1}?lang=${encodeURIComponent(lang)}>`;
+  const startUrl = `${origin}/detail/watch/${slug}/${single || 1}?lang=${encodeURIComponent(lang)}`;
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
@@ -159,22 +159,41 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   const token = html.slice(i, j);
   if (single) {
-    const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}>&rs_ctx=${encodeURIComponent(token)}&force=1`;
     let one = null, errMsg = 'réponse vide';
     for (let a = 0; a < 5; a++) {
-      let r;
-      try { r = await page.evaluate(async ({u, ep}) => { try { const res = await fetch(u, { credentials: 'include' }); const d = await res.json(); if (d && d.play_url) return { ep, url: d.play_url }; return { error: d.message || ('HTTP ' + res.status) }; } catch (e) { return { error: String(e) }; } }, { u: apiUrl, ep: single }); }
-      catch (e) { errMsg = String(e); await page.waitForTimeout(2000); continue; }
-      if (r && r.url) { one = r; break; }
-      errMsg = (r && r.error) || errMsg;
-      await page.waitForTimeout(2000);
+      let attemptBrowser = null;
+      try {
+        attemptBrowser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
+        const attemptContext = await attemptBrowser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
+        const attemptPage = await attemptContext.newPage();
+        const attemptUrl = `${origin}/detail/watch/${slug}/${single}?lang=${encodeURIComponent(lang)}`;
+        await attemptPage.goto(attemptUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
+        await attemptPage.waitForTimeout(6000);
+        await attemptPage.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
+        const attemptHtml = await attemptPage.content();
+        const ti = attemptHtml.indexOf('eyJtb3ZpZV9pZCI');
+        let tj = ti;
+        while (tj < attemptHtml.length && !'"&<> '.includes(attemptHtml[tj])) tj++;
+        const attemptToken = attemptHtml.slice(ti, tj);
+        const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(attemptToken)}&force=1`;
+        const r = await attemptPage.evaluate(async (u) => { try { const res = await fetch(u, { credentials: 'include' }); const d = await res.json(); if (d && d.play_url) return { url: d.play_url }; return { error: d.message || ('HTTP ' + res.status) }; } catch (e) { return { error: String(e) }; } }, apiUrl);
+        if (r && r.url) { one = { ep: single, url: r.url }; }
+        else { errMsg = (r && r.error) || errMsg; }
+        await attemptBrowser.close();
+        attemptBrowser = null;
+        if (one) break;
+      } catch (e) {
+        errMsg = String(e);
+        if (attemptBrowser) { try { await attemptBrowser.close(); } catch (ee) {} }
+      }
+      await new Promise(r => setTimeout(r, 2000));
     }
     await browser.close();
     if (one) console.log(JSON.stringify([one]));
     else { console.error('EPISODE_ERROR', errMsg); console.log('[]'); }
     return;
   }
-  const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}>`;
+  const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}`;
   const total = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); return d.current_count || d.new_count || d.api_count; }, countUrl);
   await browser.close();
   console.error('TOTAL', total);
@@ -265,12 +284,15 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   static Future<List<Episode>> _extractWithWebView(String seriesUrl, {int? episodeNumber}) async {
     final uri = Uri.parse(seriesUrl);
     final m = RegExp(r'/detail/watch/([^/]+)').firstMatch(uri.path);
+    final slug = m != null ? Uri.decodeComponent(m.group(1)!) : '';
+    final lang = uri.queryParameters['lang'] ?? 'fr-FR';
+    if (episodeNumber != null) {
+      return _extractSingleEpisodeWithWebView(slug, lang, episodeNumber);
+    }
+    final origin = '${uri.scheme}://${uri.host}';
     if (m == null) {
       throw Exception('URL invalide : chemin /detail/watch/{slug} attendu');
     }
-    final slug = Uri.decodeComponent(m.group(1)!);
-    final lang = uri.queryParameters['lang'] ?? 'fr-FR';
-    final origin = '${uri.scheme}://${uri.host}';
     final startUrl = '$origin/detail/watch/$slug/${episodeNumber ?? 1}?lang=${Uri.encodeComponent(lang)}';
 
     final completer = Completer<List<Episode>>();
@@ -374,6 +396,66 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     } finally {
       await headless.dispose();
     }
+  }
+
+  static Future<List<Episode>> _extractSingleEpisodeWithWebView(String slug, String lang, int episodeNumber) async {
+    final origin = 'https://nartodrama.com';
+    String? lastError;
+    for (int attempt = 0; attempt < 3; attempt++) {
+      HeadlessInAppWebView? headless;
+      final completer = Completer<String?>();
+      try {
+        headless = HeadlessInAppWebView(
+          initialUrlRequest: URLRequest(url: WebUri('$origin/detail/watch/$slug/$episodeNumber?lang=${Uri.encodeComponent(lang)}')),
+          initialSettings: InAppWebViewSettings(
+            javaScriptEnabled: true,
+            userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          ),
+          onLoadStop: (controller, url) async {
+            if (completer.isCompleted) return;
+            await Future.delayed(const Duration(seconds: 6));
+            if (completer.isCompleted) return;
+            final js = '''
+              try {
+                const html = document.documentElement.outerHTML;
+                const i = html.indexOf('eyJtb3ZpZV9pZCI');
+                if (i < 0) return null;
+                let j = i;
+                while (j < html.length && !'"&<> '.includes(html[j])) j++;
+                const token = html.slice(i, j);
+                const apiUrl = '$origin/e/rs/detail/watch/' + encodeURIComponent('$slug') + '/$episodeNumber/refresh-source?lang=' + encodeURIComponent('$lang') + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
+                const r = await fetch(apiUrl, {credentials:'include'});
+                const data = await r.json();
+                if (data && data.play_url) return data.play_url;
+                return null;
+              } catch (e) { return null; }
+            ''';
+            try {
+              final res = await controller.callAsyncJavaScript(functionBody: js);
+              final val = res?.value;
+              completer.complete(val is String ? val : null);
+            } catch (e) {
+              completer.completeError(e);
+            }
+          },
+          onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+        );
+        await headless.run();
+        final url = await completer.future.timeout(const Duration(seconds: 45));
+        await headless.dispose();
+        headless = null;
+        if (url != null && url.isNotEmpty) {
+          return [Episode(number: episodeNumber, url: url)];
+        }
+        lastError = 'empty';
+      } catch (e) {
+        lastError = e.toString();
+      } finally {
+        try { await headless?.dispose(); } catch (_) {}
+      }
+      await Future.delayed(const Duration(seconds: 2));
+    }
+    throw Exception('Épisode $episodeNumber temporairement indisponible: $lastError');
   }
 
   // ---------- Catalogue des histoires (page d'accueil) ----------
