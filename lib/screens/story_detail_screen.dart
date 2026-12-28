@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/episode.dart';
 import '../models/story.dart';
+import '../services/database_service.dart';
 import '../services/episode_cache_service.dart';
 import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
@@ -106,17 +107,16 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     try {
       final detail = await NartodramaService.fetchStoryDetail(_story.url);
       if (!mounted) return;
-      setState(() => _story = _story.copyWith(
+      final merged = _story.copyWith(
         description: _story.description ?? detail.description,
         tags: _story.tags.isNotEmpty ? _story.tags : detail.tags,
         episodeCount: detail.episodeCount ?? _story.episodeCount,
         imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : detail.imageUrl,
         title: _story.title.isNotEmpty ? _story.title : detail.title,
-      ));
-      _loadFavorite();
-      if (await FavoritesService.isFavorite(_story.url)) {
-        await FavoritesService.add(_story);
-      }
+      );
+      await DatabaseService.instance.upsertStory(null, merged);
+      if (!mounted) return;
+      setState(() => _story = merged);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
