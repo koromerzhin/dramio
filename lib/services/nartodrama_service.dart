@@ -114,9 +114,18 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   const token = html.slice(i, j);
   if (single) {
     const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
-    const one = await page.evaluate(async (u, ep) => { try { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); if (d && d.play_url) return { ep, url: d.play_url }; } catch (e) {} return null; }, apiUrl, single);
+    let one = null, errMsg = 'réponse vide';
+    for (let a = 0; a < 3; a++) {
+      let r;
+      try { r = await page.evaluate(async ({u, ep}) => { try { const res = await fetch(u, { credentials: 'include' }); const d = await res.json(); if (d && d.play_url) return { ep, url: d.play_url }; return { error: d.message || ('HTTP ' + res.status) }; } catch (e) { return { error: String(e) }; } }, { u: apiUrl, ep: single }); }
+      catch (e) { errMsg = String(e); break; }
+      if (r && r.url) { one = r; break; }
+      errMsg = (r && r.error) || errMsg;
+      await page.waitForTimeout(1000);
+    }
     await browser.close();
-    console.log(JSON.stringify(one ? [one] : []));
+    if (one) console.log(JSON.stringify([one]));
+    else { console.error('EPISODE_ERROR', errMsg); console.log('[]'); }
     return;
   }
   const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}`;
@@ -173,6 +182,10 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       throw Exception('Extraction échouée: ${stderrBuffer.toString()}');
     }
     final decoded = jsonDecode(stdout) as List;
+    if (decoded.isEmpty && episodeNumber != null) {
+      final msg = RegExp(r'EPISODE_ERROR (.+)').firstMatch(stderrBuffer.toString())?.group(1);
+      if (msg != null) throw Exception('Épisode $episodeNumber : $msg');
+    }
     return decoded
         .map((e) => Episode(number: (e['ep'] as num).toInt(), url: e['url'] as String))
         .toList();
