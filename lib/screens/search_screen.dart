@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
-import 'story_detail_screen.dart';
+import '../services/story_navigation.dart';
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -87,6 +87,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     try {
       final r = await NartodramaService.fetchProviders();
       if (mounted) setState(() => _providers = r);
+    } catch (e) {
+      debugPrint('providers load failed: $e');
     } finally {
       if (mounted) setState(() => _loadingProviders = false);
     }
@@ -239,7 +241,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
               ? const Center(child: Text('Aucun résultat'))
               : StoryGrid(
                   stories: _searchResults,
-                  onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: _searchResults[i]))),
+                  onTap: (i) => selectedStoryNotifier.value = _searchResults[i],
                 ),
         ),
       ],
@@ -264,7 +266,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
                       ? const Center(child: Text('Aucun résultat'))
                       : StoryGrid(
                           stories: _tagResults,
-                          onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: _tagResults[i]))),
+                          onTap: (i) => selectedStoryNotifier.value = _tagResults[i],
                         ),
                 ),
                 TextButton(
@@ -309,7 +311,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
                       ? const Center(child: Text('Aucun résultat'))
                       : StoryGrid(
                           stories: _genreResults,
-                          onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: _genreResults[i]))),
+                          onTap: (i) => selectedStoryNotifier.value = _genreResults[i],
                         ),
                 ),
                 TextButton(
@@ -365,7 +367,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
                             children: _sections.map((s) {
                               return StoryGrid(
                                 stories: s.items,
-                                onTap: (i) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: s.items[i]))),
+                                onTap: (i) => selectedStoryNotifier.value = s.items[i],
                               );
                             }).toList(),
                           ),

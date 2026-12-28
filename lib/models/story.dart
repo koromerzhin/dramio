@@ -5,6 +5,7 @@ class Story {
     required this.url,
     this.description,
     this.tags = const [],
+    this.episodeCount,
   });
 
   final String title;
@@ -12,13 +13,15 @@ class Story {
   final String url;
   final String? description;
   final List<String> tags;
+  final int? episodeCount;
 
-  Story copyWith({String? title, String? imageUrl, String? url, String? description, List<String>? tags}) => Story(
+  Story copyWith({String? title, String? imageUrl, String? url, String? description, List<String>? tags, int? episodeCount}) => Story(
         title: title ?? this.title,
         imageUrl: imageUrl ?? this.imageUrl,
         url: url ?? this.url,
         description: description ?? this.description,
         tags: tags ?? this.tags,
+        episodeCount: episodeCount ?? this.episodeCount,
       );
 
   Map<String, dynamic> toJson() => {
@@ -27,6 +30,7 @@ class Story {
         'url': url,
         'description': description,
         'tags': tags,
+        'episodeCount': episodeCount,
       };
 
   factory Story.fromJson(Map<String, dynamic> json) => Story(
@@ -35,5 +39,6 @@ class Story {
         url: json['url'] as String,
         description: json['description'] as String?,
         tags: (json['tags'] as List?)?.cast<String>() ?? const [],
+        episodeCount: (json['episodeCount'] as num?)?.toInt(),
       );
 }

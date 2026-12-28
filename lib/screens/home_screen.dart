@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
-import 'story_detail_screen.dart';
+import '../services/story_navigation.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -60,7 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
             final detail = await NartodramaService.fetchStoryDetail(_stories[idx].url);
             if (!mounted) return;
             setState(() {
-              _stories[idx] = _stories[idx].copyWith(description: detail.description, tags: detail.tags);
+              _stories[idx] = _stories[idx].copyWith(description: detail.description, tags: detail.tags, episodeCount: detail.episodeCount);
             });
           } catch (_) {}
         }();
@@ -71,11 +71,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openStory(int index) {
     final story = _stories[index];
     _saveRecent(story.url);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => StoryDetailScreen(story: story),
-      ),
-    );
+    selectedStoryNotifier.value = story;
   }
 
   @override

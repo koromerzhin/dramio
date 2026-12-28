@@ -4,8 +4,8 @@ Flutter app (Linux/Windows/Android) to browse nartodrama.com dramas and play epi
 
 ## Toolchain
 
-- Flutter SDK 3.50.4 at `/home/koromerzhin/flutter` (not on PATH by default).
-  Prefix commands with `export PATH="/home/koromerzhin/flutter/bin:$PATH"`.
+- Flutter SDK 3.50.4 at `/home/koromerzhin/Applications/flutter` (not on PATH by default).
+  Prefix commands with `export PATH="/home/koromerzhin/Applications/flutter/bin:$PATH"`.
 - Material comes from `material_ui` (`package:material_ui/material_ui.dart`), not `flutter/material` (deprecated in this SDK).
 - No tests exist. Verification = `flutter analyze` then `flutter build linux`.
 

@@ -36,6 +36,24 @@ class StoryCard extends StatelessWidget {
                       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
                     },
                   ),
+                  if (story.tags.isNotEmpty)
+                    Positioned(
+                      bottom: 4,
+                      left: 4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          story.tags.first,
+                          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
                   if (onRemove != null)
                     Positioned(
                       top: 4,

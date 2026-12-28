@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
-import 'story_detail_screen.dart';
+import '../services/story_navigation.dart';
 
 class RecentsScreen extends StatefulWidget {
   const RecentsScreen({super.key});
@@ -104,7 +104,7 @@ class _RecentsScreenState extends State<RecentsScreen> {
                     }
                     return StoryCard(
                       story: story,
-                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => StoryDetailScreen(story: story))),
+                      onTap: () => selectedStoryNotifier.value = story,
                     );
                   },
                 ),

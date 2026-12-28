@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../models/story.dart';
 import '../services/favorites_service.dart';
 import '../widgets/story_card.dart';
-import 'story_detail_screen.dart';
+import '../services/story_navigation.dart';
 
 class FavoritesScreen extends StatefulWidget {
-  const FavoritesScreen({super.key});
+  const FavoritesScreen({super.key, this.active = true});
+
+  final bool active;
 
   @override
   State<FavoritesScreen> createState() => _FavoritesScreenState();
@@ -19,7 +21,13 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.active) _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant FavoritesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) _load();
   }
 
   Future<void> _load() async {
@@ -39,9 +47,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 
   void _open(int index) {
     final s = _favorites[index];
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => StoryDetailScreen(story: s)),
-    );
+    selectedStoryNotifier.value = s;
   }
 
   @override
