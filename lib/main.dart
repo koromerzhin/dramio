@@ -30,8 +30,57 @@ class DramioApp extends StatelessWidget {
           colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple, brightness: Brightness.dark),
           useMaterial3: true,
         ),
-        home: const MainScreen(),
+        home: const SplashScreen(child: MainScreen()),
       ),
+    );
+  }
+}
+
+class SplashScreen extends StatefulWidget {
+  const SplashScreen({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<SplashScreen> createState() => _SplashScreenState();
+}
+
+class _SplashScreenState extends State<SplashScreen> {
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 400),
+      child: _ready
+          ? widget.child
+          : Scaffold(
+              key: const ValueKey('splash'),
+              backgroundColor: const Color(0xFF673AB7),
+              body: const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.play_circle_fill, size: 88, color: Colors.white),
+                    SizedBox(height: 16),
+                    Text(
+                      'Dramio',
+                      style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.bold, letterSpacing: 1.5),
+                    ),
+                    SizedBox(height: 32),
+                    SizedBox(width: 28, height: 28, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5)),
+                  ],
+                ),
+              ),
+            ),
     );
   }
 }
