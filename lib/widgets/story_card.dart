@@ -36,24 +36,6 @@ class StoryCard extends StatelessWidget {
                       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
                     },
                   ),
-                  if (story.tags.isNotEmpty)
-                    Positioned(
-                      bottom: 4,
-                      left: 4,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          story.tags.first,
-                          style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w600),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
                   if (story.isFavorite)
                     Positioned(
                       top: 4,
@@ -92,22 +74,6 @@ class StoryCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(story.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyMedium),
-                  if (story.tags.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 4,
-                      runSpacing: 2,
-                      children: story.tags
-                          .take(3)
-                          .map((t) => Chip(
-                                label: Text(t, style: const TextStyle(fontSize: 10)),
-                                visualDensity: VisualDensity.compact,
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                padding: EdgeInsets.zero,
-                              ))
-                          .toList(),
-                    ),
-                  ],
                 ],
               ),
             ),
