@@ -16,19 +16,38 @@ class NartodramaService {
     }
   }
 
-  static Future<dynamic> _fetchJson(String url) async {
-    final client = HttpClient();
-    try {
-      final req = await client.getUrl(Uri.parse(url));
-      req.headers.set('X-Requested-With', 'XMLHttpRequest');
-      req.headers.set('User-Agent', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36');
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
-      if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
-      return jsonDecode(body);
-    } finally {
-      client.close(force: true);
-    }
+  // Sur mobile, charge une page minimaliste du domaine pour obtenir l'origine
+  // (évite Cloudflare sur la home) puis appelle les endpoints JSON via le stack
+  // réseau Android/WebView (gère l'IPv4 quand Dart HttpClient échoue en IPv6).
+  static Future<dynamic> _fetchJsonWithWebView(String url) async {
+    final completer = Completer<dynamic>();
+    HeadlessInAppWebView? headless;
+    headless = HeadlessInAppWebView(
+      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/robots.txt')),
+      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'),
+      onLoadStop: (controller, uri) async {
+        if (completer.isCompleted) return;
+        final js = '''
+        (function() {
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', ${jsonEncode(url)}, false);
+          xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+          xhr.withCredentials = true;
+          xhr.send();
+          return xhr.responseText;
+        })();
+        ''';
+        try {
+          final raw = await controller.evaluateJavascript(source: js);
+          final decoded = raw is String ? jsonDecode(raw) : raw;
+          completer.complete(decoded);
+        } catch (e) { completer.completeError(e); }
+      },
+      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+    );
+    await headless.run();
+    try { return await completer.future.timeout(const Duration(seconds: 45)); }
+    finally { await headless.dispose(); }
   }
 
   // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
@@ -920,7 +939,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
 
   static Future<List<Story>> _searchStoriesWithWebView(String query) async {
     const origin = 'https://nartodrama.com';
-    final data = await _fetchJson('$origin/search?q=${Uri.encodeComponent(query)}&limit=50&lang=fr-FR');
+    final data = await _fetchJsonWithWebView('$origin/search?q=${Uri.encodeComponent(query)}&limit=50&lang=fr-FR');
     final items = (data is Map && data['items'] is List) ? data['items'] as List : const [];
     return items.map((e) {
       final u = (e['url'] as String?) ?? '';
@@ -1324,7 +1343,7 @@ const origin = 'https://nartodrama.com';
   }
 
   static Future<List<Map<String, String>>> _fetchProvidersWithWebView() async {
-    final data = await _fetchJson('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel');
+    final data = await _fetchJsonWithWebView('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel');
     final providers = (data is Map && data['providers'] is List) ? data['providers'] as List : const [];
     return providers.map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
   }
@@ -1409,7 +1428,7 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
 
   static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithWebView(String provider) async {
     const origin = 'https://nartodrama.com';
-    final data = await _fetchJson('$origin/home/providers/sections?lang=fr-FR&tab-provider=${Uri.encodeComponent(provider)}');
+    final data = await _fetchJsonWithWebView('$origin/home/providers/sections?lang=fr-FR&tab-provider=${Uri.encodeComponent(provider)}');
     final sections = (data is Map && data['sections'] is List) ? data['sections'] as List : const [];
     String abs(String? u) => u == null || u.isEmpty ? '' : (u.startsWith('http') ? u : '$origin$u');
     return sections.map((s) => (
