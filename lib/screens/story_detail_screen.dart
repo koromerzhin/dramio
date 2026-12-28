@@ -28,6 +28,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   bool _loadingDetail = false;
   bool _loadingCount = false;
   bool _loadingEpisodes = false;
+  bool _cancelled = false;
   int? _loadingEpisode;
   List<Episode> _episodes = const [];
   int _episodeDone = 0;
@@ -182,18 +183,31 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
     setState(() {
       _loadingEpisodes = true;
+      _cancelled = false;
       _error = null;
     });
     try {
-      final episodes = await NartodramaService.extract(_story.url, onProgress: (done, total) {
-        if (mounted) {
-          setState(() {
-            _episodeDone = done;
-            _episodeTotal = total;
-          });
-        }
-      });
-      if (!mounted) return;
+      final episodes = await NartodramaService.extract(
+        _story.url,
+        onProgress: (done, total) {
+          if (mounted) {
+            setState(() {
+              _episodeDone = done;
+              _episodeTotal = total;
+            });
+          }
+        },
+        onEpisode: (ep) {
+          EpisodeCacheService.saveOne(_story.url, ep);
+          if (mounted) {
+            setState(() {
+              _episodes = [..._episodes.where((e) => e.number != ep.number), ep]
+                ..sort((a, b) => a.number.compareTo(b.number));
+            });
+          }
+        },
+      );
+      if (!mounted || _cancelled) return;
       setState(() => _episodes = episodes);
       await EpisodeCacheService.save(_story.url, episodes);
       _loadWatched();
@@ -202,7 +216,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       }
       if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && !_cancelled) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loadingEpisodes = false);
     }
@@ -337,9 +351,18 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                           icon: const Icon(Icons.playlist_play, size: 18),
                           label: const Text('M3U'),
                         ),
-                      if (_episodes.length < episodeCount)
+                      if (_loadingEpisodes)
                         TextButton.icon(
-                          onPressed: _loadingEpisodes || _loadingEpisode != null ? null : _loadEpisodes,
+                          onPressed: () {
+                            _cancelled = true;
+                            NartodramaService.cancelExtract();
+                          },
+                          icon: const Icon(Icons.stop, size: 18),
+                          label: const Text('Stopper'),
+                        )
+                      else if (_episodes.length < episodeCount)
+                        TextButton.icon(
+                          onPressed: _loadingEpisode != null ? null : _loadEpisodes,
                           icon: const Icon(Icons.download, size: 18),
                           label: const Text('Tout charger'),
                         ),

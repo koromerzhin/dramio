@@ -25,17 +25,21 @@ class NartodramaService {
     }
   }
 
-  static Future<List<Episode>> extract(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress}) async {
+  static Process? _runningExtract;
+
+  static void cancelExtract() => _runningExtract?.kill();
+
+  static Future<List<Episode>> extract(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress, void Function(Episode)? onEpisode}) async {
     final resolved = await resolveUrl(seriesUrl);
     if (!kIsWeb && Platform.isLinux) {
-      return _extractWithNodeRuntime(resolved, episodeNumber: episodeNumber, onProgress: onProgress);
+      return _extractWithNodeRuntime(resolved, episodeNumber: episodeNumber, onProgress: onProgress, onEpisode: onEpisode);
     }
     return _extractWithWebView(resolved, episodeNumber: episodeNumber);
   }
 
   // ---------- Linux : extraction via Playwright (runtime Node) ----------
   // Pas de fichier externe : le script est généré à la volée par l'app.
-  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress}) async {
+  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress, void Function(Episode)? onEpisode}) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_');
     final scriptPath = '${tmp.path}/extract.js';
 
@@ -71,6 +75,7 @@ async function runChunk(startEp, endEp, total) {
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
   const page = await context.newPage();
   await page.exposeFunction('reportProgress', (ep,total) => { console.error('PROGRESS', ep, total); });
+  await page.exposeFunction('reportEpisode', (item) => { console.log('EPISODE ' + JSON.stringify(item)); });
   const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
@@ -87,7 +92,7 @@ async function runChunk(startEp, endEp, total) {
       try {
         const r = await fetch(apiUrl, { credentials: 'include' });
         const data = await r.json();
-        if (data && data.play_url) out.push({ ep, url: data.play_url });
+        if (data && data.play_url) { out.push({ ep, url: data.play_url }); try { await window.reportEpisode({ ep, url: data.play_url }); } catch (e) {} }
       } catch (e) {}
       try { await window.reportProgress(ep, total); } catch (e) {}
       await new Promise(r => setTimeout(r, 150));
@@ -156,7 +161,19 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         ].join(':'),
       },
     );
-    final stdoutFuture = proc.stdout.transform(utf8.decoder).join();
+    _runningExtract = proc;
+    final stdoutLines = <String>[];
+    final stdoutSub = proc.stdout
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen((line) {
+      if (line.startsWith('EPISODE ')) {
+        final e = jsonDecode(line.substring(8)) as Map<String, dynamic>;
+        onEpisode?.call(Episode(number: (e['ep'] as num).toInt(), url: e['url'] as String));
+      } else if (line.trim().isNotEmpty) {
+        stdoutLines.add(line);
+      }
+    });
     final stderrCompleter = Completer<void>();
     final stderrBuffer = StringBuffer();
     proc.stderr.transform(utf8.decoder).listen(
@@ -175,12 +192,14 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     );
     final exitCode = await proc.exitCode;
     await stderrCompleter.future;
-    final stdout = await stdoutFuture;
+    await stdoutSub.cancel();
+    final stdout = stdoutLines.join('\n');
+    _runningExtract = null;
     try { tmp.deleteSync(recursive: true); } catch (_) {}
-
     if (exitCode != 0) {
       throw Exception('Extraction échouée: ${stderrBuffer.toString()}');
     }
+
     final decoded = jsonDecode(stdout) as List;
     if (decoded.isEmpty && episodeNumber != null) {
       final msg = RegExp(r'EPISODE_ERROR (.+)').firstMatch(stderrBuffer.toString())?.group(1);
