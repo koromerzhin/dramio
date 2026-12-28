@@ -360,10 +360,23 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    final v = details.primaryVelocity ?? 0;
+    if (v > 300) {
+      if (widget.onClose != null) {
+        widget.onClose!();
+      } else {
+        Navigator.of(context).maybePop();
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final episodeCount = _story.episodeCount ?? _episodes.length;
-    return Scaffold(
+    return GestureDetector(
+      onHorizontalDragEnd: _onHorizontalDragEnd,
+      child: Scaffold(
       appBar: AppBar(
         leading: widget.onClose != null
             ? IconButton(
@@ -656,6 +669,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

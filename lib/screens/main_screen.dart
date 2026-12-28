@@ -19,6 +19,15 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _index = 0;
 
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    final v = details.primaryVelocity ?? 0;
+    if (v < -250 && _index < 4) {
+      setState(() => _index++);
+    } else if (v > 250 && _index > 0) {
+      setState(() => _index--);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<Story?>(
@@ -27,15 +36,18 @@ class _MainScreenState extends State<MainScreen> {
         return Scaffold(
           body: Stack(
             children: [
-              IndexedStack(
-                index: _index,
-                children: [
-                  HomeScreen(),
-                  SearchScreen(),
-                  FavoritesScreen(active: _index == 2),
-                  RecentsScreen(),
-                  SettingsScreen(),
-                ],
+              GestureDetector(
+                onHorizontalDragEnd: _onHorizontalDragEnd,
+                child: IndexedStack(
+                  index: _index,
+                  children: [
+                    HomeScreen(),
+                    SearchScreen(),
+                    FavoritesScreen(active: _index == 2),
+                    RecentsScreen(),
+                    SettingsScreen(),
+                  ],
+                ),
               ),
               if (story != null)
                 PopScope(
@@ -48,19 +60,22 @@ class _MainScreenState extends State<MainScreen> {
                 ),
             ],
           ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _index,
-            onDestinationSelected: (i) {
-              selectedStoryNotifier.value = null;
-              setState(() => _index = i);
-            },
-            destinations: const [
-              NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Catalogue'),
-              NavigationDestination(icon: Icon(Icons.search), label: 'Recherche'),
-              NavigationDestination(icon: Icon(Icons.star_border), selectedIcon: Icon(Icons.star), label: 'Favoris'),
-              NavigationDestination(icon: Icon(Icons.history), label: 'Récents'),
-              NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Paramètres'),
-            ],
+          bottomNavigationBar: GestureDetector(
+            onHorizontalDragEnd: story != null ? null : _onHorizontalDragEnd,
+            child: NavigationBar(
+              selectedIndex: _index,
+              onDestinationSelected: (i) {
+                selectedStoryNotifier.value = null;
+                setState(() => _index = i);
+              },
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Catalogue'),
+                NavigationDestination(icon: Icon(Icons.search), label: 'Recherche'),
+                NavigationDestination(icon: Icon(Icons.star_border), selectedIcon: Icon(Icons.star), label: 'Favoris'),
+                NavigationDestination(icon: Icon(Icons.history), label: 'Récents'),
+                NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Paramètres'),
+              ],
+            ),
           ),
         );
       },

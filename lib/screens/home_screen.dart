@@ -268,7 +268,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   "• Appui long sur une carte : ajouter/retirer des favoris.\n"
                   "• Glisser gauche/droite : page suivante/précédente.\n"
                   "• Défiler vers le bas : charger plus d’histoires.\n"
-                  "• Tirer vers le bas : mettre à jour le catalogue.",
+                  "• Tirer vers le bas : mettre à jour le catalogue.\n"
+                  "• Glisser gauche/droite sur la barre du bas : changer d’onglet (Favoris, Récents, Paramètres : partout).",
                 ),
                 actions: [
                   TextButton(
