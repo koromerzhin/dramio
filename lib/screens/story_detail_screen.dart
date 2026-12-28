@@ -49,9 +49,12 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     _loadWatched();
     _loadProgress();
     _loadCachedEpisodes();
-    if (_story.description == null) {
-      _loadDetail();
-    }
+    _maybeLoadDetail();
+  }
+
+  Future<void> _maybeLoadDetail() async {
+    if (_story.description != null && await DatabaseService.instance.isDetailLoaded(_story.url)) return;
+    if (mounted) _loadDetail();
   }
 
   Future<void> _loadWatched() async {
@@ -128,6 +131,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     await DatabaseService.instance.saveTaxonomy('provider', detail.providers);
     await DatabaseService.instance.upsertStory(null, merged);
     await DatabaseService.instance.linkStoryTaxonomy(merged.url, tags: merged.tags, provider: detail.provider);
+    await DatabaseService.instance.markDetailLoaded(merged.url);
     if (!mounted) return;
     setState(() => _story = merged);
     _loadTaxonomy();
@@ -274,26 +278,20 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
             ),
             const SizedBox(height: 16),
             Text(_story.title, style: Theme.of(context).textTheme.titleLarge),
-            if (_taxonomy.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final entry in _taxonomy.entries)
-                    for (final name in entry.value)
-                      Chip(
-                        label: Text(
-                          entry.key == 'tag'
-                              ? '#$name'
-                              : entry.key == 'provider'
-                                  ? 'Fournisseur : $name'
-                                  : name,
-                        ),
-                      ),
-                ],
-              ),
-            ],
+            for (final entry in {'tag': 'Tags', 'genre': 'Genres', 'provider': 'Fournisseur'}.entries)
+              if (_taxonomy[entry.key]?.isNotEmpty ?? false) ...[
+                const SizedBox(height: 8),
+                Text(entry.value, style: Theme.of(context).textTheme.labelMedium),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final name in _taxonomy[entry.key]!)
+                      Chip(label: Text(entry.key == 'tag' ? '#$name' : name)),
+                  ],
+                ),
+              ],
             const SizedBox(height: 12),
             if (_loadingDetail)
               const Center(child: CircularProgressIndicator())

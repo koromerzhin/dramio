@@ -35,9 +35,10 @@ class DatabaseService {
     final path = p.join(dir.path, 'showdrama.db');
     return openDatabase(
       path,
-      version: 2,
+      version: 3,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createTaxonomyTables(db);
+        if (oldVersion < 3) await db.execute('ALTER TABLE stories ADD COLUMN detail_loaded INTEGER NOT NULL DEFAULT 0');
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -49,6 +50,7 @@ class DatabaseService {
             tags TEXT,
             episode_count INTEGER,
             is_favorite INTEGER NOT NULL DEFAULT 0,
+            detail_loaded INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL
           )
         ''');
@@ -199,6 +201,9 @@ class DatabaseService {
   // --- Stories ---
   Future<void> upsertStory(Database? dbParam, Story story, {bool isFavorite = false}) async {
     final database = dbParam ?? await db;
+    final rows = await database.query('stories', columns: ['is_favorite', 'detail_loaded'], where: 'url = ?', whereArgs: [story.url], limit: 1);
+    final previousFavorite = rows.isNotEmpty && (rows.first['is_favorite'] as int? ?? 0) == 1;
+    final previousDetail = rows.isNotEmpty && (rows.first['detail_loaded'] as int? ?? 0) == 1;
     await database.insert('stories', {
       'url': story.url,
       'title': story.title,
@@ -206,7 +211,8 @@ class DatabaseService {
       'description': story.description,
       'tags': jsonEncode(story.tags),
       'episode_count': story.episodeCount,
-      'is_favorite': (isFavorite || story.isFavorite) ? 1 : (await _isFavorite(database, story.url) ? 1 : 0),
+      'is_favorite': (isFavorite || story.isFavorite || previousFavorite) ? 1 : 0,
+      'detail_loaded': previousDetail ? 1 : 0,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     await _linkTaxonomy(database, story.url, tags: story.tags);
@@ -233,7 +239,22 @@ class DatabaseService {
     for (final r in rows) {
       result.putIfAbsent(r['kind'] as String, () => []).add(r['name'] as String);
     }
+    for (final list in result.values) {
+      list.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    }
     return result;
+  }
+
+  Future<bool> isDetailLoaded(String url) async {
+    final database = await db;
+    final rows = await database.query('stories', columns: ['detail_loaded'], where: 'url = ?', whereArgs: [url], limit: 1);
+    return rows.isNotEmpty && (rows.first['detail_loaded'] as int? ?? 0) == 1;
+  }
+
+  Future<void> markDetailLoaded(String url) async {
+    final database = await db;
+    await _ensureStory(database, url);
+    await database.update('stories', {'detail_loaded': 1}, where: 'url = ?', whereArgs: [url]);
   }
 
   Future<void> saveTaxonomy(String kind, Iterable<String> names) async {
