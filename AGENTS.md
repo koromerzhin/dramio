@@ -7,7 +7,7 @@ Flutter app (Linux/Windows/Android) to browse nartodrama.com dramas and play epi
 - Flutter SDK 3.50.4 at `/home/koromerzhin/Applications/flutter` (not on PATH by default).
   Prefix commands with `export PATH="/home/koromerzhin/Applications/flutter/bin:$PATH"`.
 - Material comes from `material_ui` (`package:material_ui/material_ui.dart`), not `flutter/material` (deprecated in this SDK).
-- No tests exist. Verification = `flutter analyze` then `flutter build linux`.
+- Verification = `flutter analyze`, `flutter test` (unit/widget tests in `test/`), `flutter build linux`. GitHub Actions CI (`.github/workflows/ci.yml`) runs analyze + test + Linux & Android debug builds on push/PR.
 
 ## Commands
 
