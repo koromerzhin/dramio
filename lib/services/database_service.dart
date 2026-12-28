@@ -194,6 +194,12 @@ class DatabaseService {
     return rows.map(_rowToStory).toList();
   }
 
+  Future<List<Story>> getStories() async {
+    final database = await db;
+    final rows = await database.query('stories', orderBy: 'updated_at DESC');
+    return rows.map(_rowToStory).toList();
+  }
+
   Future<List<Story>> getRecents() async {
     final database = await db;
     final rows = await database.rawQuery('''

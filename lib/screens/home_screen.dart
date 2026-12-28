@@ -36,34 +36,23 @@ class _HomeScreenState extends State<HomeScreen> {
       _error = null;
     });
     try {
+      final cached = await DatabaseService.instance.getStories();
+      if (cached.isNotEmpty) {
+        if (!mounted) return;
+        setState(() => _stories = cached);
+        return;
+      }
       final stories = await NartodramaService.fetchStories();
       if (!mounted) return;
+      for (final s in stories) {
+        await DatabaseService.instance.upsertStory(null, s);
+      }
+      if (!mounted) return;
       setState(() => _stories = stories);
-      _enrichStories();
     } catch (e) {
       if (mounted) { setState(() => _error = e.toString()); }
     } finally {
       if (mounted) { setState(() => _loadingStories = false); }
-    }
-  }
-
-  Future<void> _enrichStories() async {
-    const concurrency = 3;
-    for (var i = 0; i < _stories.length; i += concurrency) {
-      if (!mounted) return;
-      final end = (i + concurrency).clamp(0, _stories.length);
-      await Future.wait(List.generate(end - i, (k) {
-        final idx = i + k;
-        return () async {
-          try {
-            final detail = await NartodramaService.fetchStoryDetail(_stories[idx].url);
-            if (!mounted) return;
-            setState(() {
-              _stories[idx] = _stories[idx].copyWith(description: detail.description, tags: detail.tags, episodeCount: detail.episodeCount);
-            });
-          } catch (_) {}
-        }();
-      }));
     }
   }
 
