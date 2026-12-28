@@ -117,7 +117,7 @@ async function runChunk(startEp, endEp, total) {
   const page = await context.newPage();
   await page.exposeFunction('reportProgress', (ep,total) => { console.error('PROGRESS', ep, total); });
   await page.exposeFunction('reportEpisode', (item) => { console.log('EPISODE ' + JSON.stringify(item)); });
-  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}`;
+  const startUrl = `${origin}/detail/watch/${slug}/1?lang=${encodeURIComponent(lang)}>`;
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
@@ -129,7 +129,7 @@ async function runChunk(startEp, endEp, total) {
   const results = await page.evaluate(async ({origin, slug, lang, token, startEp, endEp, total}) => {
     const out = [];
     for (let ep = startEp; ep <= endEp; ep++) {
-      const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
+      const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${ep}/refresh-source?lang=${encodeURIComponent(lang)}>&rs_ctx=${encodeURIComponent(token)}&force=1`;
       try {
         const r = await fetch(apiUrl, { credentials: 'include' });
         const data = await r.json();
@@ -149,7 +149,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   const browser = await chr.launch({ headless: true, ...(exe ? { executablePath: exe } : {}) });
   const context = await browser.newContext({ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36', locale: lang });
   const page = await context.newPage();
-  const startUrl = `${origin}/detail/watch/${slug}/${single || 1}?lang=${encodeURIComponent(lang)}`;
+  const startUrl = `${origin}/detail/watch/${slug}/${single || 1}?lang=${encodeURIComponent(lang)}>`;
   await page.goto(startUrl, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
@@ -159,7 +159,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   const token = html.slice(i, j);
   if (single) {
-    const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}&rs_ctx=${encodeURIComponent(token)}&force=1`;
+    const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}>&rs_ctx=${encodeURIComponent(token)}&force=1`;
     let one = null, errMsg = 'réponse vide';
     for (let a = 0; a < 3; a++) {
       let r;
@@ -174,7 +174,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     else { console.error('EPISODE_ERROR', errMsg); console.log('[]'); }
     return;
   }
-  const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}`;
+  const countUrl = `${origin}/e/rs/detail/watch/${slug}/check-new-episodes?lang=${encodeURIComponent(lang)}>`;
   const total = await page.evaluate(async (u) => { const r = await fetch(u, { credentials: 'include' }); const d = await r.json(); return d.current_count || d.new_count || d.api_count; }, countUrl);
   await browser.close();
   console.error('TOTAL', total);
@@ -298,16 +298,21 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   const token = html.slice(i, j);
   const origin = location.origin;
-  if (typeof episodeNumber === 'number') {
-    const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slug) + '/' + episodeNumber + '/refresh-source?lang=' + encodeURIComponent(lang) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
+  const epNum = (typeof arguments !== 'undefined' && arguments && arguments.episodeNumber != null) ? arguments.episodeNumber : (typeof episodeNumber !== 'undefined' ? episodeNumber : null);
+  const slugVal = (typeof arguments !== 'undefined' && arguments && arguments.slug) ? arguments.slug : (typeof slug !== 'undefined' ? slug : null);
+  const langVal = (typeof arguments !== 'undefined' && arguments && arguments.lang) ? arguments.lang : (typeof lang !== 'undefined' ? lang : 'fr-FR');
+  if (typeof epNum === 'number') {
+    const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/' + epNum + '/refresh-source?lang=' + encodeURIComponent(langVal) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
+    let apiResp = null;
     try {
       const r = await fetch(apiUrl, {credentials:'include'});
       const data = await r.json();
-      if (data && data.play_url) return JSON.stringify({total: 1, results: [{ep: episodeNumber, url: data.play_url}]});
-    } catch (e) {}
-    return JSON.stringify({total: 1, results: []});
+      apiResp = data;
+      if (data && data.play_url) return JSON.stringify({total: 1, results: [{ep: epNum, url: data.play_url}], debug: data});
+    } catch (e) { apiResp = {error: String(e)}; }
+    return JSON.stringify({total: 1, results: [], debug: apiResp});
   }
-  const countUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slug) + '/check-new-episodes?lang=' + encodeURIComponent(lang);
+  const countUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/check-new-episodes?lang=' + encodeURIComponent(langVal);
   let countRes;
   try { countRes = await fetch(countUrl, {credentials:'include'}); }
   catch (e) { return JSON.stringify({error:'count fetch failed: ' + e}); }
@@ -316,7 +321,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   if (!total) return JSON.stringify({error:'no episode count', debug: countJson});
   const results = [];
   for (let ep = 1; ep <= total; ep++) {
-    const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slug) + '/' + ep + '/refresh-source?lang=' + encodeURIComponent(lang) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
+    const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/' + ep + '/refresh-source?lang=' + encodeURIComponent(langVal) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
     try {
       const r = await fetch(apiUrl, {credentials:'include'});
       const data = await r.json();
