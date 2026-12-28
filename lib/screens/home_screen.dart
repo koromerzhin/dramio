@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+
 
 import '../models/story.dart';
+import '../services/database_service.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
@@ -24,11 +25,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _loadStories();
   }
 
-  Future<void> _saveRecent(String url) async {
-    final prefs = await SharedPreferences.getInstance();
-    final existing = prefs.getStringList('recent_urls') ?? [];
-    final list = [url, ...existing.where((u) => u != url)].take(10).toList();
-    await prefs.setStringList('recent_urls', list);
+  Future<void> _saveRecent(Story story) async {
+    await DatabaseService.instance.upsertStory(null, story);
+    await DatabaseService.instance.addRecent(story.url);
   }
 
   Future<void> _loadStories() async {
@@ -70,7 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _openStory(int index) {
     final story = _stories[index];
-    _saveRecent(story.url);
+    _saveRecent(story);
     selectedStoryNotifier.value = story;
   }
 
