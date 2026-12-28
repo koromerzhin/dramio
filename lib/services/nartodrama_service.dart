@@ -161,13 +161,13 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   if (single) {
     const apiUrl = `${origin}/e/rs/detail/watch/${slug}/${single}/refresh-source?lang=${encodeURIComponent(lang)}>&rs_ctx=${encodeURIComponent(token)}&force=1`;
     let one = null, errMsg = 'réponse vide';
-    for (let a = 0; a < 3; a++) {
+    for (let a = 0; a < 5; a++) {
       let r;
       try { r = await page.evaluate(async ({u, ep}) => { try { const res = await fetch(u, { credentials: 'include' }); const d = await res.json(); if (d && d.play_url) return { ep, url: d.play_url }; return { error: d.message || ('HTTP ' + res.status) }; } catch (e) { return { error: String(e) }; } }, { u: apiUrl, ep: single }); }
-      catch (e) { errMsg = String(e); break; }
+      catch (e) { errMsg = String(e); await page.waitForTimeout(2000); continue; }
       if (r && r.url) { one = r; break; }
       errMsg = (r && r.error) || errMsg;
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(2000);
     }
     await browser.close();
     if (one) console.log(JSON.stringify([one]));
@@ -304,12 +304,15 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   if (typeof epNum === 'number') {
     const apiUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/' + epNum + '/refresh-source?lang=' + encodeURIComponent(langVal) + '&rs_ctx=' + encodeURIComponent(token) + '&force=1';
     let apiResp = null;
-    try {
-      const r = await fetch(apiUrl, {credentials:'include'});
-      const data = await r.json();
-      apiResp = data;
-      if (data && data.play_url) return JSON.stringify({total: 1, results: [{ep: epNum, url: data.play_url}], debug: data});
-    } catch (e) { apiResp = {error: String(e)}; }
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        const r = await fetch(apiUrl, {credentials:'include'});
+        const data = await r.json();
+        apiResp = data;
+        if (data && data.play_url) return JSON.stringify({total: 1, results: [{ep: epNum, url: data.play_url}]});
+      } catch (e) { apiResp = {error: String(e)}; }
+      await new Promise(r => setTimeout(r, 2000));
+    }
     return JSON.stringify({total: 1, results: [], debug: apiResp});
   }
   const countUrl = origin + '/e/rs/detail/watch/' + encodeURIComponent(slugVal) + '/check-new-episodes?lang=' + encodeURIComponent(langVal);
@@ -344,6 +347,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
             completer.completeError(Exception('Extraction invalide (pas un objet): res.error=${res?.error}; raw=$raw'));
             return;
           }
+          debugPrint('WEBVIEW_EXTRACT error=${res?.error} decoded=$decoded');
           final results = decoded['results'];
           if (results is! List) {
             completer.completeError(Exception('Extraction vide (pas de résultats): res.error=${res?.error}; decoded=$decoded'));

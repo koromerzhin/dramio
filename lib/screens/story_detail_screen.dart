@@ -174,10 +174,17 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       _error = null;
     });
     try {
-      final found = await NartodramaService.extract(_story.url, episodeNumber: number);
+      List<Episode> found = const [];
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          found = await NartodramaService.extract(_story.url, episodeNumber: number);
+          if (found.isNotEmpty) break;
+        } catch (_) {}
+        if (attempt < 2) await Future.delayed(const Duration(seconds: 3));
+      }
       if (!mounted) return;
       if (found.isEmpty) {
-        setState(() => _error = 'Épisode $number introuvable');
+        setState(() => _error = 'Épisode $number temporairement indisponible, réessayez');
         return;
       }
       await EpisodeCacheService.saveOne(_story.url, found.first);
