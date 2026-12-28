@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+          cache: true
+
+      - name: Setup Java 17 (Android)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Linux build dependencies (media_kit + inappwebview)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmpv-dev libwebkit2gtk-4.1-dev clang cmake ninja-build pkg-config libgtk-3-dev
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Static analysis & tests
+        run: |
+          flutter analyze
+          flutter test
+
+      - name: Build Android release APK
+        run: flutter build apk --release
+
+      - name: Build Linux bundle and AppImage
+        run: bash scripts/build_appimage.sh
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/dramio-android-release.apk
+          cp build/dramio-linux-x86_64.AppImage dist/dramio-linux-x86_64.AppImage
+          tar -czf dist/dramio-linux-x64.tar.gz -C build/linux/x64/release bundle
+
+      - name: Upload build artifacts (run manuel inclus)
+        uses: actions/upload-artifact@v4
+        with:
+          name: dramio-release-files
+          path: dist/*
+
+      - name: Attach files to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/dramio-android-release.apk
+            dist/dramio-linux-x86_64.AppImage
+            dist/dramio-linux-x64.tar.gz
