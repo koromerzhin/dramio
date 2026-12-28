@@ -20,6 +20,17 @@ class _RecentsScreenState extends State<RecentsScreen> {
   void initState() {
     super.initState();
     _load();
+    DatabaseService.changeNotifier.addListener(_onDatabaseChanged);
+  }
+
+  void _onDatabaseChanged() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    DatabaseService.changeNotifier.removeListener(_onDatabaseChanged);
+    super.dispose();
   }
 
   Future<void> _load() async {

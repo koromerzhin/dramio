@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,9 @@ import '../models/story.dart';
 class DatabaseService {
   DatabaseService._();
   static final DatabaseService instance = DatabaseService._();
+
+  /// Incrémenté après un vidage complet pour que les vues rechargent leurs données.
+  static final ValueNotifier<int> changeNotifier = ValueNotifier<int>(0);
 
   Database? _db;
 
@@ -181,6 +185,15 @@ class DatabaseService {
       'image_url': '',
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<void> clearAll() async {
+    final database = await db;
+    await database.close();
+    _db = null;
+    final dir = await getApplicationDocumentsDirectory();
+    await deleteDatabase(p.join(dir.path, 'showdrama.db'));
+    changeNotifier.value++;
   }
 
   // --- Stories ---

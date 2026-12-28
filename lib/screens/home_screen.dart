@@ -24,6 +24,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _loadStories();
     selectedStoryNotifier.addListener(_onStoryClosed);
+    DatabaseService.changeNotifier.addListener(_onDatabaseChanged);
   }
 
   void _onStoryClosed() {
@@ -32,9 +33,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _onDatabaseChanged() {
+    if (mounted) _loadStories();
+  }
+
   @override
   void dispose() {
     selectedStoryNotifier.removeListener(_onStoryClosed);
+    DatabaseService.changeNotifier.removeListener(_onDatabaseChanged);
     super.dispose();
   }
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/story.dart';
+import '../services/database_service.dart';
 import '../services/favorites_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
@@ -22,6 +23,17 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
   void initState() {
     super.initState();
     if (widget.active) _load();
+    DatabaseService.changeNotifier.addListener(_onDatabaseChanged);
+  }
+
+  void _onDatabaseChanged() {
+    if (mounted) _load();
+  }
+
+  @override
+  void dispose() {
+    DatabaseService.changeNotifier.removeListener(_onDatabaseChanged);
+    super.dispose();
   }
 
   @override
