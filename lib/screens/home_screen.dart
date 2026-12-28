@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../models/story.dart';
+import '../services/app_settings.dart';
 import '../services/database_service.dart';
 import '../services/notification_service.dart';
 import '../services/favorites_service.dart';
@@ -18,9 +19,11 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const int _pageSize = 24;
+  int get _pageSize => AppSettings.instance.catalogPageSize.value;
   int _page = 1;
-  int _visibleCount = _pageSize;
+  late int _visibleCount = _pageSize;
+  String _query = '';
+  final TextEditingController _searchController = TextEditingController();
   late final ScrollController _scrollController = ScrollController()..addListener(_onScroll);
   bool _loadingStories = true;
   String? _error;
@@ -54,8 +57,28 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _toggleFavoriteFromGrid(int index) async {
-    final story = _stories[index];
+  List<Story> get _filteredStories {
+    final q = _query.trim().toLowerCase();
+    final list = q.isEmpty
+        ? List<Story>.from(_stories)
+        : _stories.where((s) => s.title.toLowerCase().contains(q)).toList();
+    switch (AppSettings.instance.catalogSort.value) {
+      case 'alpha':
+        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        break;
+      case 'episodes':
+        list.sort((a, b) => (b.episodeCount ?? 0).compareTo(a.episodeCount ?? 0));
+        break;
+      case 'recent':
+      default:
+        break; // garde l'ordre de la base (updated_at DESC)
+    }
+    return list;
+  }
+
+  Future<void> _toggleFavoriteFromGrid(Story story) async {
+    final index = _stories.indexWhere((s) => s.url == story.url);
+    if (index < 0) return;
     await HapticFeedback.mediumImpact();
     if (story.isFavorite) {
       await FavoritesService.remove(story.url);
@@ -72,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _stories.removeAt(index);
         if (_visibleCount > _pageSize) _visibleCount -= 1;
-        _visibleCount = _visibleCount.clamp(_pageSize, _stories.length).toInt();
+        _visibleCount = _visibleCount.clamp(0, _stories.length).toInt();
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('${story.title} ajouté aux favoris · récupération des épisodes…')),
@@ -87,9 +110,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _goToPage(int target) {
-    final totalPages = (_stories.length / _pageSize).ceil().clamp(1, 9999);
+    final filtered = _filteredStories;
+    final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 9999);
     final page = target.clamp(1, totalPages);
-    final targetCount = (page * _pageSize).clamp(_pageSize, _stories.length);
+    final targetCount = (page * _pageSize).clamp(0, filtered.length);
     setState(() {
       _page = page;
       if (targetCount > _visibleCount) _visibleCount = targetCount;
@@ -111,6 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _scrollController.dispose();
+    _searchController.dispose();
     selectedStoryNotifier.removeListener(_onStoryClosed);
     DatabaseService.changeNotifier.removeListener(_onDatabaseChanged);
     super.dispose();
@@ -131,12 +156,9 @@ class _HomeScreenState extends State<HomeScreen> {
         final cached = await DatabaseService.instance.getStories();
         if (cached.isNotEmpty) {
           if (!mounted) return;
-          final sorted = cached.where((s) => !s.isFavorite).toList()
-            ..sort(
-              (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-            );
+          final filtered = cached.where((s) => !s.isFavorite).toList();
           setState(() {
-            _stories = sorted;
+            _stories = filtered;
             _page = 1;
             _visibleCount = _pageSize;
           });
@@ -175,12 +197,12 @@ class _HomeScreenState extends State<HomeScreen> {
           .map((s) => s.url)
           .toSet();
       if (!mounted) return;
-      final sorted =
-          catalog.stories.where((s) => !favUrls.contains(s.url)).toList()..sort(
-            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-          );
+      final fresh = (await DatabaseService.instance.getStories())
+          .where((s) => !favUrls.contains(s.url))
+          .toList();
+      if (!mounted) return;
       setState(() {
-        _stories = sorted;
+        _stories = fresh.isNotEmpty ? fresh : catalog.stories.where((s) => !favUrls.contains(s.url)).toList();
         _page = 1;
         _visibleCount = _pageSize;
       });
@@ -195,54 +217,67 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _openStory(int index) {
-    final story = _stories[index];
+  void _openStory(Story story) {
     _saveRecent(story);
     selectedStoryNotifier.value = story;
   }
 
   Widget _buildPagedGrid() {
-    final end = _visibleCount.clamp(0, _stories.length);
-    final shownStories = _stories.sublist(0, end);
-    final hasMore = _visibleCount < _stories.length;
-    final totalPages = (_stories.length / _pageSize).ceil().clamp(1, 9999);
-    return Column(
-      children: [
-        Expanded(
-          child: GestureDetector(
-            onHorizontalDragEnd: (details) {
-              final v = details.primaryVelocity ?? 0;
-              if (v < -200) {
-                _goToPage(_page + 1);
-              } else if (v > 200) {
-                _goToPage(_page - 1);
-              }
-            },
-            child: RefreshIndicator(
-              onRefresh: () => _loadStories(force: true),
-              child: StoryGrid(
-                controller: _scrollController,
-                stories: shownStories,
-                onTap: _openStory,
-                onLongPress: _toggleFavoriteFromGrid,
+    return ListenableBuilder(
+      listenable: Listenable.merge([AppSettings.instance.catalogPageSize, AppSettings.instance.catalogSort]),
+      builder: (ctx, _) {
+        final filtered = _filteredStories;
+        final end = _visibleCount.clamp(0, filtered.length);
+        final shownStories = filtered.sublist(0, end);
+        final hasMore = end < filtered.length;
+        final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 9999);
+        return Column(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onHorizontalDragEnd: (details) {
+                  final v = details.primaryVelocity ?? 0;
+                  if (v < -200) {
+                    _goToPage(_page + 1);
+                  } else if (v > 200) {
+                    _goToPage(_page - 1);
+                  }
+                },
+                child: RefreshIndicator(
+                  onRefresh: () => _loadStories(force: true),
+                  child: filtered.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          children: const [
+                            SizedBox(height: 160),
+                            Center(child: Text('Aucune histoire ne correspond à votre recherche')),
+                          ],
+                        )
+                      : StoryGrid(
+                          controller: _scrollController,
+                          stories: shownStories,
+                          onTap: (i) => _openStory(shownStories[i]),
+                          onLongPress: (i) => _toggleFavoriteFromGrid(shownStories[i]),
+                        ),
+                ),
               ),
             ),
-          ),
-        ),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Text(
-              hasMore
-                  ? '$end / ${_stories.length} histoires · défilez ou glissez pour voir plus'
-                  : '${_stories.length} histoires (page $_page / $totalPages)',
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
+            SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Text(
+                  hasMore
+                      ? '$end / ${filtered.length} histoires · défilez ou glissez pour voir plus'
+                      : '${filtered.length} histoires (page $_page / $totalPages)',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ),
             ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 
@@ -252,6 +287,17 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('Dramio'),
         actions: [
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.sort),
+            tooltip: 'Trier le catalogue',
+            initialValue: AppSettings.instance.catalogSort.value,
+            onSelected: (v) => AppSettings.instance.setCatalogSort(v),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'alpha', child: Text('Alphabétique (A → Z)')),
+              PopupMenuItem(value: 'recent', child: Text('Mises à jour récentes')),
+              PopupMenuItem(value: 'episodes', child: Text('Nombre d’épisodes')),
+            ],
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Mettre à jour le catalogue',
@@ -269,6 +315,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   "• Glisser gauche/droite : page suivante/précédente.\n"
                   "• Défiler vers le bas : charger plus d’histoires.\n"
                   "• Tirer vers le bas : mettre à jour le catalogue.\n"
+                  "• Loupe / icône tri : filtrer par titre ou changer le tri.\n"
                   "• Glisser gauche/droite sur la barre du bas : changer d’onglet (Favoris, Récents, Paramètres : partout).",
                 ),
                 actions: [
@@ -285,6 +332,36 @@ class _HomeScreenState extends State<HomeScreen> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+            child: TextField(
+              controller: _searchController,
+              decoration: InputDecoration(
+                hintText: 'Rechercher un titre dans le catalogue…',
+                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                border: const OutlineInputBorder(),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {
+                            _query = '';
+                            _page = 1;
+                            _visibleCount = _pageSize;
+                          });
+                        },
+                      ),
+              ),
+              onChanged: (v) => setState(() {
+                _query = v;
+                _page = 1;
+                _visibleCount = _pageSize;
+              }),
+            ),
+          ),
           if (_error != null) ...[
             Padding(
               padding: const EdgeInsets.all(12),

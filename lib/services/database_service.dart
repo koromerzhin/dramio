@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -205,6 +206,45 @@ class DatabaseService {
     final dir = await getApplicationDocumentsDirectory();
     await deleteDatabase(p.join(dir.path, 'showdrama.db'));
     changeNotifier.value++;
+  }
+
+  static const MethodChannel _nativeChannel = MethodChannel('dramio/notifications');
+
+  Future<void> closeDb() async {
+    await _db?.close();
+    _db = null;
+  }
+
+  /// Exporte la base SQLite via l'explorateur de fichiers Android.
+  /// Renvoie un statut : 'ok', 'cancelled', ou un message d'erreur.
+  Future<String> exportBackup() async {
+    try {
+      final path = await dbPath;
+      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>('exportDatabase', {'dbPath': path});
+      if (res != null && res['ok'] == true) return 'ok';
+      return 'cancelled';
+    } on PlatformException catch (e) {
+      return e.message ?? 'Erreur sauvegarde';
+    }
+  }
+
+  /// Restaure une base depuis un fichier choisi sur Android. Ferme puis rouvre la base.
+  Future<String> importBackup() async {
+    await closeDb();
+    try {
+      final path = await dbPath;
+      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>('importDatabase', {'dbPath': path});
+      if (res != null && res['ok'] == true) {
+        await db; // réouvre et vérifie la base
+        changeNotifier.value++;
+        return 'ok';
+      }
+      await db; // réouvre l'ancienne base si annulation
+      return 'cancelled';
+    } on PlatformException catch (e) {
+      try { await db; } catch (_) {}
+      return e.message ?? 'Fichier de sauvegarde invalide';
+    }
   }
 
   // --- Stories ---

@@ -1,9 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../models/story.dart';
 import '../services/story_navigation.dart';
 import 'favorites_screen.dart';
 import 'home_screen.dart';
+import 'm3u_screen.dart';
 import 'recents_screen.dart';
 import 'search_screen.dart';
 import 'settings_screen.dart';
@@ -21,58 +21,54 @@ class _MainScreenState extends State<MainScreen> {
 
   void _onHorizontalDragEnd(DragEndDetails details) {
     final v = details.primaryVelocity ?? 0;
-    if (v < -250 && _index < 4) {
-      setState(() => _index++);
-    } else if (v > 250 && _index > 0) {
-      setState(() => _index--);
+    if (v < -250) {
+      if (_index < 5) setState(() => _index++);
+    } else if (v > 250) {
+      if (_index > 0) setState(() => _index--);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<Story?>(
+    return ValueListenableBuilder<dynamic>(
       valueListenable: selectedStoryNotifier,
-      builder: (ctx, story, _) {
+      builder: (ctx, selectedStory, _) {
         return Scaffold(
           body: Stack(
             children: [
-              GestureDetector(
-                onHorizontalDragEnd: _onHorizontalDragEnd,
-                child: IndexedStack(
-                  index: _index,
-                  children: [
-                    HomeScreen(),
-                    SearchScreen(),
-                    FavoritesScreen(active: _index == 2),
-                    RecentsScreen(),
-                    SettingsScreen(),
-                  ],
-                ),
+              IndexedStack(
+                index: _index,
+                children: [
+                  const HomeScreen(),
+                  const SearchScreen(),
+                  FavoritesScreen(active: _index == 2),
+                  const RecentsScreen(),
+                  const M3uScreen(),
+                  const SettingsScreen(),
+                ],
               ),
-              if (story != null)
-                PopScope(
-                  canPop: false,
-                  onPopInvokedWithResult: (_, _) => selectedStoryNotifier.value = null,
+              if (selectedStory != null)
+                Positioned.fill(
                   child: StoryDetailScreen(
-                    story: story,
+                    story: selectedStory,
                     onClose: () => selectedStoryNotifier.value = null,
                   ),
                 ),
             ],
           ),
           bottomNavigationBar: GestureDetector(
-            onHorizontalDragEnd: story != null ? null : _onHorizontalDragEnd,
+            onHorizontalDragEnd: (d) {
+              if (selectedStory == null) _onHorizontalDragEnd(d);
+            },
             child: NavigationBar(
               selectedIndex: _index,
-              onDestinationSelected: (i) {
-                selectedStoryNotifier.value = null;
-                setState(() => _index = i);
-              },
+              onDestinationSelected: (i) => setState(() => _index = i),
               destinations: const [
                 NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Catalogue'),
                 NavigationDestination(icon: Icon(Icons.search), label: 'Recherche'),
-                NavigationDestination(icon: Icon(Icons.star_border), selectedIcon: Icon(Icons.star), label: 'Favoris'),
+                NavigationDestination(icon: Icon(Icons.star_outline), selectedIcon: Icon(Icons.star), label: 'Favoris'),
                 NavigationDestination(icon: Icon(Icons.history), label: 'Récents'),
+                NavigationDestination(icon: Icon(Icons.playlist_play), label: 'M3U'),
                 NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: 'Paramètres'),
               ],
             ),

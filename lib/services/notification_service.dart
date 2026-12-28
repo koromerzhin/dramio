@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_settings.dart';
 import 'database_service.dart';
 
 class NotificationService {
@@ -39,9 +40,16 @@ class NotificationService {
     try {
       await _channel.invokeMethod('setBackgroundCheck', {
         'enabled': enabled,
+        'minutes': AppSettings.instance.checkMinutes.value,
         'dbPath': await DatabaseService.instance.dbPath,
       });
     } catch (_) {}
+  }
+
+  static Future<void> setCheckIntervalMinutes(int minutes) async {
+    await AppSettings.instance.setCheckMinutes(minutes);
+    final enabled = await isBackgroundEnabled();
+    await setBackgroundEnabled(enabled);
   }
 
   static Future<void> show({required String title, required String body}) async {

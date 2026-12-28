@@ -9,6 +9,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../models/catalog.dart';
 import '../models/episode.dart';
 import '../models/story.dart';
+import 'app_settings.dart';
 
 class NartodramaService {
   static void _failMainFrameError<T>(Completer<T> completer, WebResourceRequest request, WebResourceError error) {
@@ -69,11 +70,11 @@ class NartodramaService {
 
   static const String defaultLang = 'fr-FR';
 
-  // Garantit lang=fr-FR par défaut sur les URLs de nartodrama.com (sinon le site sert en id-ID).
-  static String withDefaultLang(String url, {String lang = defaultLang}) {
+  // Garantit la langue par défaut choisie dans les réglages sur les URLs de nartodrama.com.
+  static String withDefaultLang(String url, {String? lang}) {
     final uri = Uri.parse(url);
     if (!uri.host.contains('nartodrama.com')) return url;
-    final params = Map<String, String>.from(uri.queryParameters)..['lang'] = lang;
+    final params = Map<String, String>.from(uri.queryParameters)..['lang'] = lang ?? AppSettings.instance.siteLang.value;
     return uri.replace(queryParameters: params).toString();
   }
 
