@@ -329,8 +329,8 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         final js = r'''
   const html = document.documentElement.outerHTML;
   const origin = location.origin;
-  const slugVal = arguments.slug;
-  const langVal = arguments.lang;
+  const slugVal = __SLUG__;
+  const langVal = __LANG__;
   let items = [];
   const m = html.match(/const episodeItemsRaw\s*=\s*(\[[\s\S]*?\]);\s*const episodeItemsUnlocked/);
   if (m) { try { items = JSON.parse(m[1]); } catch (e) {} }
@@ -376,10 +376,10 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     }
   }
   return JSON.stringify({ total: total, results: results });
-''';
+'''.replaceAll('__SLUG__', jsonEncode(slug)).replaceAll('__LANG__', jsonEncode(lang));
 
         try {
-          final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'slug': slug, 'lang': lang});
+          final res = await controller.callAsyncJavaScript(functionBody: js);
           final raw = res?.value;
           final decoded = raw is String ? jsonDecode(raw) : raw;
           if (decoded is Map && decoded['error'] != null) {
@@ -430,9 +430,9 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
             final js = r'''
   const html = document.documentElement.outerHTML;
   const origin = location.origin;
-  const slugVal = arguments.slug;
-  const langVal = arguments.lang;
-  const epNum = Number(arguments.ep);
+  const slugVal = __SLUG__;
+  const langVal = __LANG__;
+  const epNum = __EP__;
   let items = [];
   const m = html.match(/const episodeItemsRaw\s*=\s*(\[[\s\S]*?\]);\s*const episodeItemsUnlocked/);
   if (m) { try { items = JSON.parse(m[1]); } catch (e) {} }
@@ -466,9 +466,9 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     await new Promise(r => setTimeout(r, 5000));
   }
   return JSON.stringify({ error: lastErr });
-''';
+'''.replaceAll('__SLUG__', jsonEncode(slug)).replaceAll('__LANG__', jsonEncode(lang)).replaceAll('__EP__', '$episodeNumber');
             try {
-              final res = await controller.callAsyncJavaScript(functionBody: js, arguments: {'slug': slug, 'lang': lang, 'ep': episodeNumber});
+              final res = await controller.callAsyncJavaScript(functionBody: js);
               final raw = res?.value;
               final decoded = raw is String ? jsonDecode(raw) : raw;
               completer.complete(decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{'error': 'reponse invalide'});
