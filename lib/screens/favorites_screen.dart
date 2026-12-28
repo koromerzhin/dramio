@@ -35,8 +35,9 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     try {
       final list = await FavoritesService.load();
       if (!mounted) return;
+      final sorted = [...list]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
       setState(() {
-        _favorites = list;
+        _favorites = sorted;
         _loading = false;
       });
     } catch (e) {

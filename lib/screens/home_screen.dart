@@ -53,7 +53,8 @@ class _HomeScreenState extends State<HomeScreen> {
         final cached = await DatabaseService.instance.getStories();
         if (cached.isNotEmpty) {
           if (!mounted) return;
-          setState(() => _stories = cached);
+          final sorted = [...cached]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+          setState(() => _stories = sorted);
           return;
         }
       }
@@ -63,7 +64,8 @@ class _HomeScreenState extends State<HomeScreen> {
         await DatabaseService.instance.upsertStory(null, s);
       }
       if (!mounted) return;
-      setState(() => _stories = stories);
+      final sorted = [...stories]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      setState(() => _stories = sorted);
     } catch (e) {
       if (mounted) { setState(() => _error = e.toString()); }
     } finally {
