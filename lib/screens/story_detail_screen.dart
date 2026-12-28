@@ -174,22 +174,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       _error = null;
     });
     try {
-      bool premium = false;
-      List<Episode> found = const [];
-      for (var attempt = 0; attempt < 3; attempt++) {
-        try {
-          found = await NartodramaService.extract(_story.url, episodeNumber: number);
-          if (found.isNotEmpty) break;
-        } catch (e) {
-          if (e.toString().toLowerCase().contains('premium')) { premium = true; break; }
-        }
-        if (attempt < 2 && !premium) await Future.delayed(const Duration(seconds: 3));
-      }
+      final found = await NartodramaService.extract(_story.url, episodeNumber: number);
       if (!mounted) return;
-      if (premium) {
-        setState(() => _error = 'Épisode $number non disponible (abonnement requis)');
-        return;
-      }
       if (found.isEmpty) {
         setState(() => _error = 'Épisode $number temporairement indisponible, réessayez');
         return;
@@ -248,12 +234,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       }
       if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
-      if (mounted && !_cancelled) {
-        final msg = e.toString().toLowerCase().contains('premium')
-            ? 'Épisodes non disponibles (abonnement requis)'
-            : e.toString();
-        setState(() => _error = msg);
-      }
+      if (mounted && !_cancelled) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loadingEpisodes = false);
     }
