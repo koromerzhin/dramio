@@ -1,0 +1,13 @@
+{
+  "name": "dramio-tools",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Outils de release pour l'application Dramio (release-it)",
+  "scripts": {
+    "release": "release-it",
+    "release:dry": "release-it --dry-run"
+  },
+  "devDependencies": {
+    "release-it": "^21.3.0"
+  }
+}

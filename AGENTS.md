@@ -17,6 +17,9 @@ flutter pub get
 flutter analyze
 flutter build linux          # output: build/linux/x64/release/bundle/showdrama
 flutter run -d linux
+
+npm run release          # release-it : incrémente pubspec.yaml (versionCode inclus), commit/tag v*, push → déclenche la release GitHub Actions
+npm run release:dry      # aperçu sans rien modifier
 ```
 
 ## Linux build deps

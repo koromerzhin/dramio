@@ -1,0 +1,24 @@
+{
+  "$schema": "https://unpkg.com/release-it@21/schema/release-it.json",
+  "npm": false,
+  "github": {
+    "release": false
+  },
+  "gitlab": {
+    "release": false
+  },
+  "git": {
+    "commitMessage": "chore(release): v${version}",
+    "tagName": "v${version}",
+    "tagAnnotation": "Release v${version}"
+  },
+  "plugins": {
+    "./scripts/release-it-pubspec.mjs": {}
+  },
+  "hooks": {
+    "before:init": [
+      "export PATH=\"$HOME/Applications/flutter/bin:$PATH\" && flutter analyze",
+      "export PATH=\"$HOME/Applications/flutter/bin:$PATH\" && flutter test"
+    ]
+  }
+}
