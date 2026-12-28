@@ -21,6 +21,7 @@ class NartodramaService {
     try {
       final req = await client.getUrl(Uri.parse(url));
       req.headers.set('X-Requested-With', 'XMLHttpRequest');
+      req.headers.set('User-Agent', 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36');
       final res = await req.close();
       final body = await res.transform(utf8.decoder).join();
       if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
