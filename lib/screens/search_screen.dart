@@ -1,7 +1,11 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../models/story.dart';
 import '../services/nartodrama_service.dart';
+import '../services/favorites_service.dart';
+import '../services/notification_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
 
@@ -28,6 +32,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   int _tagPage = 1;
   bool _loadingTags = false;
   bool _loadingTagResults = false;
+  bool _hasMoreTag = true;
+  final _tagScroll = ScrollController();
 
   // Genres
   List<Map<String, String>> _genres = [];
@@ -37,6 +43,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   int _genrePage = 1;
   bool _loadingGenres = false;
   bool _loadingGenreResults = false;
+  bool _hasMoreGenre = true;
+  final _genreScroll = ScrollController();
 
   // Fournisseurs
   List<Map<String, String>> _providers = [];
@@ -50,6 +58,8 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   void initState() {
     super.initState();
     _tabs = TabController(length: 4, vsync: this);
+    _tagScroll.addListener(_onTagScroll);
+    _genreScroll.addListener(_onGenreScroll);
     _loadTags();
     _loadGenres();
     _loadProviders();
@@ -59,11 +69,13 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
   void dispose() {
     _tabs.dispose();
     _searchCtrl.dispose();
+    _tagScroll.dispose();
+    _genreScroll.dispose();
     super.dispose();
   }
 
-  Future<void> _loadTags() async {
-    setState(() => _loadingTags = true);
+  Future<void> _loadTags({bool silent = false}) async {
+    if (!silent) setState(() => _loadingTags = true);
     try {
       final r = await NartodramaService.fetchTags();
       r.sort((a, b) => (a['label'] ?? '').toLowerCase().compareTo((b['label'] ?? '').toLowerCase()));
@@ -71,12 +83,12 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     } catch (e) {
       debugPrint('tags load failed: $e');
     } finally {
-      if (mounted) setState(() => _loadingTags = false);
+      if (mounted && !silent) setState(() => _loadingTags = false);
     }
   }
 
-  Future<void> _loadGenres() async {
-    setState(() => _loadingGenres = true);
+  Future<void> _loadGenres({bool silent = false}) async {
+    if (!silent) setState(() => _loadingGenres = true);
     try {
       final r = await NartodramaService.fetchGenres();
       r.sort((a, b) => (a['label'] ?? '').toLowerCase().compareTo((b['label'] ?? '').toLowerCase()));
@@ -84,7 +96,7 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     } catch (e) {
       debugPrint('genres load failed: $e');
     } finally {
-      if (mounted) setState(() => _loadingGenres = false);
+      if (mounted && !silent) setState(() => _loadingGenres = false);
     }
   }
 
@@ -112,31 +124,60 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
     }
   }
 
+  void _onTagScroll() {
+    if (_selectedTag == null || _loadingTagResults || !_hasMoreTag) return;
+    if (_tagScroll.hasClients && _tagScroll.position.extentAfter < 300) {
+      _loadMoreTag();
+    }
+  }
+
+  void _onGenreScroll() {
+    if (_selectedGenre == null || _loadingGenreResults || !_hasMoreGenre) return;
+    if (_genreScroll.hasClients && _genreScroll.position.extentAfter < 300) {
+      _loadMoreGenre();
+    }
+  }
+
+  List<Story> _mergeUnique(List<Story> existing, List<Story> added) {
+    final urls = existing.map((s) => s.url).toSet();
+    return [...existing, ...added.where((s) => urls.add(s.url))];
+  }
+
   Future<void> _openTag(String slug, String label) async {
     setState(() {
       _selectedTag = slug;
       _selectedTagLabel = label;
       _tagResults = [];
       _tagPage = 1;
+      _hasMoreTag = true;
       _loadingTagResults = true;
     });
     try {
       final r = await NartodramaService.fetchByTag(slug, page: 1);
-      if (mounted) setState(() => _tagResults = r);
+      if (mounted && _selectedTag == slug) {
+        setState(() {
+          _tagResults = r;
+          if (r.isEmpty) _hasMoreTag = false;
+        });
+      }
     } finally {
-      if (mounted) setState(() => _loadingTagResults = false);
+      if (mounted && _selectedTag == slug) setState(() => _loadingTagResults = false);
     }
   }
 
   Future<void> _loadMoreTag() async {
-    if (_selectedTag == null) return;
+    if (_selectedTag == null || _loadingTagResults || !_hasMoreTag) return;
     setState(() => _loadingTagResults = true);
     try {
       final r = await NartodramaService.fetchByTag(_selectedTag!, page: _tagPage + 1);
-      if (mounted && r.isNotEmpty) {
+      if (mounted) {
         setState(() {
-          _tagResults = [..._tagResults, ...r];
-          _tagPage++;
+          if (r.isEmpty) {
+            _hasMoreTag = false;
+          } else {
+            _tagResults = _mergeUnique(_tagResults, r);
+            _tagPage++;
+          }
         });
       }
     } finally {
@@ -150,29 +191,66 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
       _selectedGenreLabel = label;
       _genreResults = [];
       _genrePage = 1;
+      _hasMoreGenre = true;
       _loadingGenreResults = true;
     });
     try {
       final r = await NartodramaService.fetchByGenre(slug, page: 1);
-      if (mounted) setState(() => _genreResults = r);
+      if (mounted && _selectedGenre == slug) {
+        setState(() {
+          _genreResults = r;
+          if (r.isEmpty) _hasMoreGenre = false;
+        });
+      }
+    } finally {
+      if (mounted && _selectedGenre == slug) setState(() => _loadingGenreResults = false);
+    }
+  }
+
+  Future<void> _loadMoreGenre() async {
+    if (_selectedGenre == null || _loadingGenreResults || !_hasMoreGenre) return;
+    setState(() => _loadingGenreResults = true);
+    try {
+      final r = await NartodramaService.fetchByGenre(_selectedGenre!, page: _genrePage + 1);
+      if (mounted) {
+        setState(() {
+          if (r.isEmpty) {
+            _hasMoreGenre = false;
+          } else {
+            _genreResults = _mergeUnique(_genreResults, r);
+            _genrePage++;
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => _loadingGenreResults = false);
     }
   }
 
-  Future<void> _loadMoreGenre() async {
-    if (_selectedGenre == null) return;
-    setState(() => _loadingGenreResults = true);
-    try {
-      final r = await NartodramaService.fetchByGenre(_selectedGenre!, page: _genrePage + 1);
-      if (mounted && r.isNotEmpty) {
-        setState(() {
-          _genreResults = [..._genreResults, ...r];
-          _genrePage++;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _loadingGenreResults = false);
+  Future<void> _toggleFavorite(Story story) async {
+    await HapticFeedback.mediumImpact();
+    final fav = !story.isFavorite;
+    if (fav) {
+      await FavoritesService.add(story);
+    } else {
+      await FavoritesService.remove(story.url);
+    }
+    if (!mounted) return;
+    setState(() {
+      _tagResults = _tagResults.map((s) => s.url == story.url ? s.copyWith(isFavorite: fav) : s).toList();
+      _genreResults = _genreResults.map((s) => s.url == story.url ? s.copyWith(isFavorite: fav) : s).toList();
+      _searchResults = _searchResults.map((s) => s.url == story.url ? s.copyWith(isFavorite: fav) : s).toList();
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(fav ? '${story.title} ajouté aux favoris · récupération des épisodes…' : 'Retiré des favoris')),
+    );
+    if (fav) {
+      unawaited(FavoritesService.fetchAndStoreEpisodes(story).then((n) {
+        NotificationService.show(
+          title: 'Favori prêt : ${story.title}',
+          body: n > 0 ? '$n épisodes récupérés.' : 'Les données des épisodes n’ont pas pu être récupérées pour le moment.',
+        );
+      }));
     }
   }
 
@@ -256,91 +334,131 @@ class _SearchScreenState extends State<SearchScreen> with SingleTickerProviderSt
 
   Widget _buildTagsTab() {
     if (_selectedTag != null) {
-      return Column(
-        children: [
-          ListTile(
-            leading: const Icon(Icons.arrow_back),
-            title: Text(_selectedTagLabel ?? _selectedTag!),
-            onTap: () => setState(() => _selectedTag = null),
-          ),
-          if (_loadingTagResults) const LinearProgressIndicator(),
-          Expanded(
-            child: Column(
-              children: [
-                Expanded(
-                  child: _tagResults.isEmpty
-                      ? const Center(child: Text('Aucun résultat'))
-                      : StoryGrid(
-                          stories: _tagResults,
-                          onTap: (i) => selectedStoryNotifier.value = _tagResults[i],
-                        ),
-                ),
-                TextButton(
-                  onPressed: _loadingTagResults ? null : _loadMoreTag,
-                  child: const Text('Charger plus'),
-                ),
-              ],
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) setState(() => _selectedTag = null);
+        },
+        child: Column(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.arrow_back),
+              title: Text(_selectedTagLabel ?? _selectedTag!),
+              subtitle: const Text('Tirez pour rafraîchir · appui long favori · glissez pour charger plus'),
+              onTap: () => setState(() => _selectedTag = null),
             ),
-          ),
-        ],
+            if (_loadingTagResults) const LinearProgressIndicator(),
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: () => _openTag(_selectedTag!, _selectedTagLabel ?? _selectedTag!),
+                      child: _tagResults.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: const [SizedBox(height: 200), Center(child: Text('Aucun résultat'))],
+                            )
+                          : StoryGrid(
+                              stories: _tagResults,
+                              controller: _tagScroll,
+                              onTap: (i) => selectedStoryNotifier.value = _tagResults[i],
+                              onLongPress: (i) => _toggleFavorite(_tagResults[i]),
+                            ),
+                    ),
+                  ),
+                  if (!_hasMoreTag)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text('Tous les résultats sont affichés', style: Theme.of(context).textTheme.bodySmall),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
     }
     if (_loadingTags) return const Center(child: CircularProgressIndicator());
-    return ListView.builder(
-      itemCount: _tags.length,
-      itemBuilder: (ctx, i) {
-        final t = _tags[i];
-        return ListTile(
-          title: Text(t['label']!),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _openTag(t['slug']!, t['label']!),
-        );
-      },
+    return RefreshIndicator(
+      onRefresh: () => _loadTags(silent: true),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: _tags.length,
+        itemBuilder: (ctx, i) {
+          final t = _tags[i];
+          return ListTile(
+            title: Text(t['label']!),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openTag(t['slug']!, t['label']!),
+          );
+        },
+      ),
     );
   }
 
   Widget _buildGenresTab() {
     if (_selectedGenre != null) {
-      return Column(
-        children: [
-          ListTile(
-            leading: const Icon(Icons.arrow_back),
-            title: Text(_selectedGenreLabel ?? _selectedGenre!),
-            onTap: () => setState(() => _selectedGenre = null),
-          ),
-          if (_loadingGenreResults) const LinearProgressIndicator(),
-          Expanded(
-            child: Column(
-              children: [
-                Expanded(
-                  child: _genreResults.isEmpty
-                      ? const Center(child: Text('Aucun résultat'))
-                      : StoryGrid(
-                          stories: _genreResults,
-                          onTap: (i) => selectedStoryNotifier.value = _genreResults[i],
-                        ),
-                ),
-                TextButton(
-                  onPressed: _loadingGenreResults ? null : _loadMoreGenre,
-                  child: const Text('Charger plus'),
-                ),
-              ],
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, result) {
+          if (!didPop) setState(() => _selectedGenre = null);
+        },
+        child: Column(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.arrow_back),
+              title: Text(_selectedGenreLabel ?? _selectedGenre!),
+              subtitle: const Text('Tirez pour rafraîchir · appui long favori · glissez pour charger plus'),
+              onTap: () => setState(() => _selectedGenre = null),
             ),
-          ),
-        ],
+            if (_loadingGenreResults) const LinearProgressIndicator(),
+            Expanded(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: () => _openGenre(_selectedGenre!, _selectedGenreLabel ?? _selectedGenre!),
+                      child: _genreResults.isEmpty
+                          ? ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: const [SizedBox(height: 200), Center(child: Text('Aucun résultat'))],
+                            )
+                          : StoryGrid(
+                              stories: _genreResults,
+                              controller: _genreScroll,
+                              onTap: (i) => selectedStoryNotifier.value = _genreResults[i],
+                              onLongPress: (i) => _toggleFavorite(_genreResults[i]),
+                            ),
+                    ),
+                  ),
+                  if (!_hasMoreGenre)
+                    Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text('Tous les résultats sont affichés', style: Theme.of(context).textTheme.bodySmall),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       );
     }
     if (_loadingGenres) return const Center(child: CircularProgressIndicator());
-    return ListView.builder(
-      itemCount: _genres.length,
-      itemBuilder: (ctx, i) {
-        final g = _genres[i];
-        return ListTile(
-          title: Text(g['label']!),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => _openGenre(g['slug']!, g['label']!),
-        );
-      },
+    return RefreshIndicator(
+      onRefresh: () => _loadGenres(silent: true),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: _genres.length,
+        itemBuilder: (ctx, i) {
+          final g = _genres[i];
+          return ListTile(
+            title: Text(g['label']!),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _openGenre(g['slug']!, g['label']!),
+          );
+        },
+      ),
     );
   }
 
