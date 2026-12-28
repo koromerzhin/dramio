@@ -1,4 +1,4 @@
-package com.koromerzhin.showdrama
+package com.koromerzhin.dramio
 
 import io.flutter.embedding.android.FlutterActivity
 

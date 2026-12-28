@@ -1,6 +1,6 @@
 {
-    "name": "showdrama",
-    "short_name": "showdrama",
+    "name": "dramio",
+    "short_name": "dramio",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

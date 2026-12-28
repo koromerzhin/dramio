@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "com.koromerzhin" "\0"
-            VALUE "FileDescription", "showdrama" "\0"
+            VALUE "FileDescription", "dramio" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "showdrama" "\0"
+            VALUE "InternalName", "dramio" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 com.koromerzhin. All rights reserved." "\0"
-            VALUE "OriginalFilename", "showdrama.exe" "\0"
-            VALUE "ProductName", "showdrama" "\0"
+            VALUE "OriginalFilename", "dramio.exe" "\0"
+            VALUE "ProductName", "dramio" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

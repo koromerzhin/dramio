@@ -8,18 +8,18 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   MediaKit.ensureInitialized();
   await loadThemeMode();
-  runApp(const ShowDramaApp());
+  runApp(const DramioApp());
 }
 
-class ShowDramaApp extends StatelessWidget {
-  const ShowDramaApp({super.key});
+class DramioApp extends StatelessWidget {
+  const DramioApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeModeNotifier,
       builder: (ctx, mode, _) => MaterialApp(
-        title: 'ShowDrama',
+        title: 'Dramio',
         debugShowCheckedModeBanner: false,
         themeMode: mode,
         theme: ThemeData(
