@@ -59,6 +59,19 @@ class StoryCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (story.hasNewEpisode)
+                    Positioned(
+                      bottom: 4,
+                      left: 4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: Colors.green.shade700,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text('Nouveau', style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
                   if (onRemove != null)
                     Positioned(
                       top: 4,

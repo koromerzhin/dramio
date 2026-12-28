@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'screens/main_screen.dart';
+import 'services/notification_service.dart';
 import 'services/theme_service.dart';
 
 void main() async {
@@ -9,6 +10,7 @@ void main() async {
   MediaKit.ensureInitialized();
   await loadThemeMode();
   runApp(const DramioApp());
+  NotificationService.init();
 }
 
 class DramioApp extends StatelessWidget {

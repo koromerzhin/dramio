@@ -10,6 +10,7 @@ import '../models/story.dart';
 import '../services/database_service.dart';
 import '../services/episode_cache_service.dart';
 import '../services/favorites_service.dart';
+import '../services/notification_service.dart';
 import '../services/nartodrama_service.dart';
 import '../services/progress_service.dart';
 import '../services/watched_service.dart';
@@ -47,6 +48,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   void initState() {
     super.initState();
     _story = widget.story;
+    DatabaseService.instance.markEpisodesSeen(_story.url);
     _loadTaxonomy();
     _loadFavorite();
     _loadWatched();
@@ -113,12 +115,24 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   Future<void> _toggleFavorite() async {
     if (_isFavorite) {
       await FavoritesService.remove(_story.url);
+      if (mounted) setState(() => _isFavorite = false);
     } else {
+      setState(() => _isFavorite = true);
       await FavoritesService.add(_story);
-      if (_episodes.isEmpty) await _loadEpisodes();
-      if (_episodes.isNotEmpty) await _exportM3u(silent: true);
+      if (_episodes.isEmpty || _episodes.length < (_story.episodeCount ?? 0)) {
+        await _loadEpisodes();
+      }
+      final stored = await DatabaseService.instance.loadEpisodes(_story.url);
+      final n = stored.length > _episodes.length ? stored.length : _episodes.length;
+      if (n > 0) {
+        if (mounted && _episodes.isEmpty) setState(() => _episodes = stored);
+        await _exportM3u(silent: true);
+      }
+      await NotificationService.show(
+        title: n > 0 ? 'Favori prêt : ${_story.title}' : 'Favori ajouté',
+        body: n > 0 ? '$n épisodes récupérés.' : 'Impossible de récupérer les épisodes pour le moment.',
+      );
     }
-    if (mounted) setState(() => _isFavorite = !_isFavorite);
   }
 
   Future<void> _applyDetail(StoryDetail detail, {bool force = false}) async {

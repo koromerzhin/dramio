@@ -18,6 +18,12 @@ class DatabaseService {
   static final ValueNotifier<int> changeNotifier = ValueNotifier<int>(0);
 
   Database? _db;
+  String? _dbPath;
+
+  Future<String> get dbPath async {
+    await db;
+    return _dbPath!;
+  }
 
   Future<Database> get db async {
     if (_db != null) return _db!;
@@ -33,12 +39,14 @@ class DatabaseService {
     }
     final dir = await getApplicationDocumentsDirectory();
     final path = p.join(dir.path, 'showdrama.db');
+    _dbPath = path;
     return openDatabase(
       path,
-      version: 3,
+      version: 4,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createTaxonomyTables(db);
         if (oldVersion < 3) await db.execute('ALTER TABLE stories ADD COLUMN detail_loaded INTEGER NOT NULL DEFAULT 0');
+        if (oldVersion < 4) await db.execute('ALTER TABLE stories ADD COLUMN has_new_episode INTEGER NOT NULL DEFAULT 0');
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -51,6 +59,7 @@ class DatabaseService {
             episode_count INTEGER,
             is_favorite INTEGER NOT NULL DEFAULT 0,
             detail_loaded INTEGER NOT NULL DEFAULT 0,
+            has_new_episode INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL
           )
         ''');
@@ -201,9 +210,10 @@ class DatabaseService {
   // --- Stories ---
   Future<void> upsertStory(Database? dbParam, Story story, {bool isFavorite = false}) async {
     final database = dbParam ?? await db;
-    final rows = await database.query('stories', columns: ['is_favorite', 'detail_loaded'], where: 'url = ?', whereArgs: [story.url], limit: 1);
+    final rows = await database.query('stories', columns: ['is_favorite', 'detail_loaded', 'has_new_episode'], where: 'url = ?', whereArgs: [story.url], limit: 1);
     final previousFavorite = rows.isNotEmpty && (rows.first['is_favorite'] as int? ?? 0) == 1;
     final previousDetail = rows.isNotEmpty && (rows.first['detail_loaded'] as int? ?? 0) == 1;
+    final previousNewEp = rows.isNotEmpty && (rows.first['has_new_episode'] as int? ?? 0) == 1;
     await database.insert('stories', {
       'url': story.url,
       'title': story.title,
@@ -213,6 +223,7 @@ class DatabaseService {
       'episode_count': story.episodeCount,
       'is_favorite': (isFavorite || story.isFavorite || previousFavorite) ? 1 : 0,
       'detail_loaded': previousDetail ? 1 : 0,
+      'has_new_episode': (story.hasNewEpisode || previousNewEp) ? 1 : 0,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     await _linkTaxonomy(database, story.url, tags: story.tags);
@@ -356,6 +367,19 @@ class DatabaseService {
     return _isFavorite(database, url);
   }
 
+  Future<void> markEpisodesSeen(String url) async {
+    final database = await db;
+    await database.update('stories', {'has_new_episode': 0}, where: 'url = ?', whereArgs: [url]);
+  }
+
+  Future<void> updateEpisodeCount(String url, int count, {bool markNew = false}) async {
+    final database = await db;
+    await database.update('stories', {
+      'episode_count': count,
+      if (markNew) 'has_new_episode': 1,
+    }, where: 'url = ?', whereArgs: [url]);
+  }
+
   Future<void> addRecent(String url) async {
     final database = await db;
     await _ensureStory(database, url);
@@ -373,6 +397,7 @@ class DatabaseService {
     tags: (r['tags'] == null) ? const [] : (jsonDecode(r['tags'] as String) as List).cast<String>(),
     episodeCount: (r['episode_count'] as num?)?.toInt(),
     isFavorite: (r['is_favorite'] as int? ?? 0) == 1,
+    hasNewEpisode: (r['has_new_episode'] as int? ?? 0) == 1,
   );
 
   // --- Episodes ---

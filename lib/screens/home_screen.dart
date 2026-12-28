@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../models/story.dart';
 import '../services/database_service.dart';
+import '../services/notification_service.dart';
 import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
@@ -73,8 +75,14 @@ class _HomeScreenState extends State<HomeScreen> {
         _visibleCount = _visibleCount.clamp(_pageSize, _stories.length).toInt();
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${story.title} ajouté aux favoris')),
+        SnackBar(content: Text('${story.title} ajouté aux favoris · récupération des épisodes…')),
       );
+      unawaited(FavoritesService.fetchAndStoreEpisodes(story).then((n) {
+        NotificationService.show(
+          title: 'Favori prêt : ${story.title}',
+          body: n > 0 ? '$n épisodes récupérés.' : 'Les données des épisodes n’ont pas pu être récupérées pour le moment.',
+        );
+      }));
     }
   }
 

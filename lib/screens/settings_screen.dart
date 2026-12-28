@@ -2,10 +2,46 @@ import 'package:material_ui/material_ui.dart';
 
 import '../services/database_service.dart';
 import '../services/favorites_service.dart';
+import '../services/notification_service.dart';
 import '../services/theme_service.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _bgEnabled = true;
+  bool _checking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    NotificationService.isBackgroundEnabled().then((v) {
+      if (mounted) setState(() => _bgEnabled = v);
+    });
+  }
+
+  Future<void> _runCheckNow() async {
+    setState(() => _checking = true);
+    try {
+      final found = await NotificationService.checkNow();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(found.isEmpty
+            ? 'Aucun nouvel épisode trouvé dans les favoris.'
+            : '${found.length} favori(s) ont de nouveaux épisodes.')),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Vérification échouée : $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
 
   Future<bool> _confirm(BuildContext context, String title) async {
     final ok = await showDialog<bool>(
@@ -65,6 +101,26 @@ class SettingsScreen extends StatelessWidget {
               ),
             ),
             const Divider(),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text('Notifications', style: TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            SwitchListTile(
+              title: const Text('Nouveaux épisodes en arrière-plan'),
+              subtitle: const Text('Vérifie les favoris toutes les heures, même application fermée, et envoie une notification'),
+              value: _bgEnabled,
+              onChanged: (v) {
+                setState(() => _bgEnabled = v);
+                NotificationService.setBackgroundEnabled(v);
+                if (v) NotificationService.requestPermission();
+              },
+            ),
+            ListTile(
+              title: const Text('Vérifier les favoris maintenant'),
+              subtitle: const Text('Recherche les nouveaux épisodes et met à jour les badges'),
+              trailing: _checking ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.notifications_active_outlined),
+              onTap: _checking ? null : _runCheckNow,
+            ),
             const Padding(
               padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
               child: Text('Données', style: TextStyle(fontWeight: FontWeight.bold)),
