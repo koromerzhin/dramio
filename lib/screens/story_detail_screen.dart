@@ -106,9 +106,17 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     try {
       final detail = await NartodramaService.fetchStoryDetail(_story.url);
       if (!mounted) return;
-      setState(() => _story = detail);
+      setState(() => _story = _story.copyWith(
+        description: _story.description ?? detail.description,
+        tags: _story.tags.isNotEmpty ? _story.tags : detail.tags,
+        episodeCount: detail.episodeCount ?? _story.episodeCount,
+        imageUrl: _story.imageUrl.isNotEmpty ? _story.imageUrl : detail.imageUrl,
+        title: _story.title.isNotEmpty ? _story.title : detail.title,
+      ));
       _loadFavorite();
-      if (_isFavorite) await FavoritesService.add(detail);
+      if (await FavoritesService.isFavorite(_story.url)) {
+        await FavoritesService.add(_story);
+      }
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -140,6 +148,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       setState(() => _episodes = episodes);
       await EpisodeCacheService.save(_story.url, episodes);
       _loadWatched();
+      if (await FavoritesService.isFavorite(_story.url)) {
+        await FavoritesService.add(_story.copyWith(episodeCount: _story.episodeCount ?? episodes.length));
+      }
       if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
