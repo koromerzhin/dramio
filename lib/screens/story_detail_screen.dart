@@ -162,6 +162,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final episodeCount = _episodes.isNotEmpty ? _episodes.length : (_story.episodeCount ?? 0);
     return Scaffold(
       appBar: AppBar(
         leading: widget.onClose != null
@@ -237,13 +238,11 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
               ),
               const SizedBox(height: 12),
             ],
-            if (_episodes.isEmpty && !_loadingEpisodes)
+            if (episodeCount == 0 && !_loadingEpisodes)
               FilledButton.icon(
                 onPressed: _loadEpisodes,
                 icon: const Icon(Icons.download),
-                label: Text(_story.episodeCount != null
-                    ? 'Charger les épisodes (${_story.episodeCount})'
-                    : 'Charger les épisodes'),
+                label: const Text('Charger les épisodes'),
               ),
             if (_progress != null) ...[
               const SizedBox(height: 8),
@@ -253,26 +252,47 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ],
-            if (_episodes.isNotEmpty) ...[
+            if (episodeCount > 0) ...[
               const SizedBox(height: 8),
               Row(
                 children: [
                   Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
                   const Spacer(),
-                  TextButton.icon(
-                    onPressed: () => _exportM3u(),
-                    icon: const Icon(Icons.playlist_play, size: 18),
-                    label: const Text('M3U'),
-                  ),
+                  if (_episodes.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => _exportM3u(),
+                      icon: const Icon(Icons.playlist_play, size: 18),
+                      label: const Text('M3U'),
+                    )
+                  else
+                    TextButton.icon(
+                      onPressed: _loadingEpisodes ? null : _loadEpisodes,
+                      icon: const Icon(Icons.download, size: 18),
+                      label: const Text('Charger'),
+                    ),
                 ],
               ),
               const SizedBox(height: 8),
               ListView.separated(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                itemCount: _episodes.length,
+                itemCount: episodeCount,
                 separatorBuilder: (_, _) => const Divider(height: 1),
                 itemBuilder: (ctx, i) {
+                  if (i >= _episodes.length) {
+                    return ListTile(
+                      leading: CircleAvatar(child: Text('${i + 1}')),
+                      title: Text('Épisode ${i + 1}'),
+                      trailing: _loadingEpisodes
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.download_outlined),
+                      onTap: _loadingEpisodes ? null : _loadEpisodes,
+                    );
+                  }
                   final ep = _episodes[i];
                   final watched = _watched.contains(ep.url);
                   return ListTile(
