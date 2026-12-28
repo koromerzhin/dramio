@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-
 import '../models/story.dart';
 import '../services/database_service.dart';
 import '../services/nartodrama_service.dart';
@@ -62,7 +61,9 @@ class _HomeScreenState extends State<HomeScreen> {
         if (cached.isNotEmpty) {
           if (!mounted) return;
           final sorted = cached.where((s) => !s.isFavorite).toList()
-            ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+            ..sort(
+              (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+            );
           setState(() {
             _stories = sorted;
             if (force) _page = 1;
@@ -74,29 +75,50 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       await DatabaseService.instance.saveTaxonomy('tag', catalog.tags);
       await DatabaseService.instance.saveTaxonomy('genre', catalog.genres);
-      await DatabaseService.instance.saveTaxonomy('provider', catalog.providers);
+      await DatabaseService.instance.saveTaxonomy(
+        'provider',
+        catalog.providers,
+      );
       final urls = catalog.stories.map((s) => s.url).toSet();
       for (final s in catalog.stories) {
         await DatabaseService.instance.upsertStory(null, s);
       }
-      for (final entry in catalog.storyGenres.entries.where((e) => urls.contains(e.key))) {
-        await DatabaseService.instance.linkStoryTaxonomy(entry.key, genres: entry.value);
+      for (final entry in catalog.storyGenres.entries.where(
+        (e) => urls.contains(e.key),
+      )) {
+        await DatabaseService.instance.linkStoryTaxonomy(
+          entry.key,
+          genres: entry.value,
+        );
       }
-      for (final entry in catalog.storyProviders.entries.where((e) => urls.contains(e.key))) {
-        await DatabaseService.instance.linkStoryTaxonomy(entry.key, providers: entry.value);
+      for (final entry in catalog.storyProviders.entries.where(
+        (e) => urls.contains(e.key),
+      )) {
+        await DatabaseService.instance.linkStoryTaxonomy(
+          entry.key,
+          providers: entry.value,
+        );
       }
-      final favUrls = (await DatabaseService.instance.getFavorites()).map((s) => s.url).toSet();
+      final favUrls = (await DatabaseService.instance.getFavorites())
+          .map((s) => s.url)
+          .toSet();
       if (!mounted) return;
-      final sorted = catalog.stories.where((s) => !favUrls.contains(s.url)).toList()
-        ..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final sorted =
+          catalog.stories.where((s) => !favUrls.contains(s.url)).toList()..sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+          );
       setState(() {
         _stories = sorted;
         _page = 1;
       });
     } catch (e) {
-      if (mounted) { setState(() => _error = e.toString()); }
+      if (mounted) {
+        setState(() => _error = e.toString());
+      }
     } finally {
-      if (mounted) { setState(() => _loadingStories = false); }
+      if (mounted) {
+        setState(() => _loadingStories = false);
+      }
     }
   }
 
@@ -115,9 +137,12 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       children: [
         Expanded(
-          child: StoryGrid(
-            stories: pageStories,
-            onTap: (i) => _openStory(start + i),
+          child: RefreshIndicator(
+            onRefresh: () => _loadStories(force: true),
+            child: StoryGrid(
+              stories: pageStories,
+              onTap: (i) => _openStory(start + i),
+            ),
           ),
         ),
         if (totalPages > 1)
@@ -128,7 +153,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 IconButton(
                   icon: const Icon(Icons.chevron_left),
                   tooltip: 'Page précédente',
-                  onPressed: page > 1 ? () => setState(() => _page = page - 1) : null,
+                  onPressed: page > 1
+                      ? () => setState(() => _page = page - 1)
+                      : null,
                 ),
                 Expanded(
                   child: SingleChildScrollView(
@@ -142,10 +169,18 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: TextButton(
                             style: TextButton.styleFrom(
                               minimumSize: const Size(36, 36),
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                              backgroundColor: active ? Theme.of(context).colorScheme.primaryContainer : null,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              backgroundColor: active
+                                  ? Theme.of(context)
+                                        .colorScheme
+                                        .primaryContainer
+                                  : null,
                             ),
-                            onPressed: active ? null : () => setState(() => _page = p),
+                            onPressed: active
+                                ? null
+                                : () => setState(() => _page = p),
                             child: Text('$p'),
                           ),
                         );
@@ -156,7 +191,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 IconButton(
                   icon: const Icon(Icons.chevron_right),
                   tooltip: 'Page suivante',
-                  onPressed: page < totalPages ? () => setState(() => _page = page + 1) : null,
+                  onPressed: page < totalPages
+                      ? () => setState(() => _page = page + 1)
+                      : null,
                 ),
               ],
             ),
@@ -187,7 +224,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   "Ouvrez une histoire, puis appuyez sur l'étoile en haut a droite de la fiche pour l'ajouter aux favoris. "
                   "Retrouvez-les dans l'onglet Favoris en bas.",
                 ),
-                actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('OK'),
+                  ),
+                ],
               ),
             ),
           ),
@@ -202,7 +244,10 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 children: [
                   Text(_error!, style: const TextStyle(color: Colors.red)),
-                  TextButton(onPressed: _loadingStories ? null : _loadStories, child: const Text('Réessayer')),
+                  TextButton(
+                    onPressed: _loadingStories ? null : _loadStories,
+                    child: const Text('Réessayer'),
+                  ),
                 ],
               ),
             ),
@@ -211,8 +256,8 @@ class _HomeScreenState extends State<HomeScreen> {
             child: _loadingStories
                 ? const Center(child: CircularProgressIndicator())
                 : _stories.isEmpty
-                    ? const Center(child: Text('Aucune histoire trouvée'))
-                    : _buildPagedGrid(),
+                ? const Center(child: Text('Aucune histoire trouvée'))
+                : _buildPagedGrid(),
           ),
         ],
       ),

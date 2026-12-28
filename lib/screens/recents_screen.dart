@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../models/story.dart';
 import '../services/database_service.dart';
 import '../services/nartodrama_service.dart';
@@ -33,23 +34,34 @@ class _RecentsScreenState extends State<RecentsScreen> {
     super.dispose();
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool silent = false}) async {
+    if (!silent || _stories.isEmpty) setState(() => _loading = true);
     final recents = await DatabaseService.instance.getRecents();
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _stories = recents;
       _loading = false;
     });
-    _enrich();
+    if (silent) {
+      await _enrich();
+    } else {
+      _enrich();
+    }
   }
 
   Future<void> _enrich() async {
     for (var i = 0; i < _stories.length; i++) {
       final s = _stories[i];
-      if (s.description != null && s.tags.isNotEmpty && s.episodeCount != null) continue;
+      if (s.description != null && s.tags.isNotEmpty && s.episodeCount != null) {
+        continue;
+      }
       try {
         final detail = await NartodramaService.fetchStoryDetail(s.url);
-        if (!mounted) return;
+        if (!mounted) {
+          return;
+        }
         await DatabaseService.instance.upsertStory(null, detail.story);
         setState(() => _stories[i] = detail.story);
       } catch (_) {}
@@ -82,25 +94,37 @@ class _RecentsScreenState extends State<RecentsScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _stories.isEmpty
-              ? const Center(child: Text('Aucun historique'))
-              : GridView.builder(
-                  padding: const EdgeInsets.all(8),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: _crossAxisCount(context),
-                    childAspectRatio: 0.62,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                  ),
-                  itemCount: _stories.length,
-                  itemBuilder: (ctx, i) {
-                    final story = _stories[i];
-                    return StoryCard(
-                      story: story,
-                      onTap: () => selectedStoryNotifier.value = story,
-                    );
-                  },
-                ),
+          : RefreshIndicator(
+              onRefresh: () => _load(silent: true),
+              child: _stories.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        SizedBox(
+                          height: 360,
+                          child: Center(child: Text('Aucun historique')),
+                        ),
+                      ],
+                    )
+                  : GridView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(8),
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: _crossAxisCount(context),
+                        childAspectRatio: 0.62,
+                        crossAxisSpacing: 8,
+                        mainAxisSpacing: 8,
+                      ),
+                      itemCount: _stories.length,
+                      itemBuilder: (ctx, i) {
+                        final story = _stories[i];
+                        return StoryCard(
+                          story: story,
+                          onTap: () => selectedStoryNotifier.value = story,
+                        );
+                      },
+                    ),
+            ),
     );
   }
 }

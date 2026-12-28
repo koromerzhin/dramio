@@ -56,7 +56,10 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   }
 
   Future<void> _maybeLoadDetail() async {
-    if (_story.description != null && await DatabaseService.instance.isDetailLoaded(_story.url)) return;
+    if (_story.description != null &&
+        await DatabaseService.instance.isDetailLoaded(_story.url)) {
+      return;
+    }
     if (mounted) _loadDetail();
   }
 
@@ -92,9 +95,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
     await file.writeAsString(buf.toString());
     if (!silent && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('M3U créé : ${file.path}')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('M3U créé : ${file.path}')));
     }
   }
 
@@ -123,19 +125,31 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     final s = detail.story;
     final merged = _story.copyWith(
       // '' = fetched but empty, avoids refetching stories with no description.
-      description: force ? (s.description ?? '') : (_story.description ?? (s.description ?? '')),
+      description: force
+          ? (s.description ?? '')
+          : (_story.description ?? (s.description ?? '')),
       tags: force ? s.tags : (_story.tags.isNotEmpty ? _story.tags : s.tags),
       episodeCount: s.episodeCount ?? _story.episodeCount,
-      imageUrl: (force && s.imageUrl.isNotEmpty) ? s.imageUrl : (_story.imageUrl.isNotEmpty ? _story.imageUrl : s.imageUrl),
-      title: (force && s.title.isNotEmpty) ? s.title : (_story.title.isNotEmpty ? _story.title : s.title),
+      imageUrl: (force && s.imageUrl.isNotEmpty)
+          ? s.imageUrl
+          : (_story.imageUrl.isNotEmpty ? _story.imageUrl : s.imageUrl),
+      title: (force && s.title.isNotEmpty)
+          ? s.title
+          : (_story.title.isNotEmpty ? _story.title : s.title),
     );
     await DatabaseService.instance.saveTaxonomy('tag', detail.tags);
     await DatabaseService.instance.saveTaxonomy('genre', detail.genres);
     await DatabaseService.instance.saveTaxonomy('provider', detail.providers);
     await DatabaseService.instance.upsertStory(null, merged);
-    await DatabaseService.instance.linkStoryTaxonomy(merged.url, tags: merged.tags, provider: detail.provider);
+    await DatabaseService.instance.linkStoryTaxonomy(
+      merged.url,
+      tags: merged.tags,
+      provider: detail.provider,
+    );
     await DatabaseService.instance.markDetailLoaded(merged.url);
-    if (!mounted) return;
+    if (!mounted) {
+      return;
+    }
     setState(() => _story = merged);
     _loadTaxonomy();
   }
@@ -163,12 +177,20 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       await _applyDetail(detail, force: true);
       await _loadCachedEpisodes();
       await _loadFavorite();
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Données mises à jour — ${_story.episodeCount ?? '?'} épisodes')),
+        SnackBar(
+          content: Text(
+            'Données mises à jour — ${_story.episodeCount ?? '?'} épisodes',
+          ),
+        ),
       );
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -186,7 +208,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     });
     try {
       final detail = await NartodramaService.fetchStoryDetail(_story.url);
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       if (detail.story.episodeCount == null) {
         setState(() => _error = 'Nombre d’épisodes indisponible');
         return;
@@ -211,7 +235,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
       await Process.start('xdg-open', [url]);
     } else {
-      await InAppBrowser().openUrlRequest(urlRequest: URLRequest(url: WebUri(url)));
+      await InAppBrowser().openUrlRequest(
+        urlRequest: URLRequest(url: WebUri(url)),
+      );
     }
   }
 
@@ -222,8 +248,13 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       _failedEpisode = null;
     });
     try {
-      final found = await NartodramaService.extract(_story.url, episodeNumber: number);
-      if (!mounted) return;
+      final found = await NartodramaService.extract(
+        _story.url,
+        episodeNumber: number,
+      );
+      if (!mounted) {
+        return;
+      }
       if (found.isEmpty) {
         setState(() {
           _error = 'Épisode $number temporairement indisponible sur le site.';
@@ -232,16 +263,24 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         return;
       }
       await EpisodeCacheService.saveOne(_story.url, found.first);
-      if (!mounted) return;
+      if (!mounted) {
+        return;
+      }
       setState(() {
-        _episodes = [..._episodes.where((e) => e.number != found.first.number), ...found]
-          ..sort((a, b) => a.number.compareTo(b.number));
+        _episodes = [
+          ..._episodes.where((e) => e.number != found.first.number),
+          ...found,
+        ]..sort((a, b) => a.number.compareTo(b.number));
       });
       if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
       if (mounted) {
         final msg = e.toString();
-        final friendly = msg.contains('stream_temporarily_unavailable') || msg.contains('timeout') || msg.contains('Timeout') || msg.contains('délai')
+        final friendly =
+            msg.contains('stream_temporarily_unavailable') ||
+                msg.contains('timeout') ||
+                msg.contains('Timeout') ||
+                msg.contains('délai')
             ? 'Épisode $number : le site n’a pas pu fournir le flux vidéo pour le moment. Réessayez plus tard ou ouvrez l’épisode sur le site.'
             : msg.replaceFirst('Exception: ', '');
         setState(() {
@@ -255,7 +294,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   }
 
   Future<void> _loadEpisodes() async {
-    if (_episodes.isNotEmpty && _episodes.length >= (_story.episodeCount ?? 0)) {
+    if (_episodes.isNotEmpty &&
+        _episodes.length >= (_story.episodeCount ?? 0)) {
       if (_isFavorite) await _exportM3u(silent: true);
       return;
     }
@@ -286,13 +326,17 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         },
       );
       if (!mounted || _cancelled) return;
-      final merged = {for (final e in _episodes) e.number: e, for (final e in episodes) e.number: e}.values.toList()
-        ..sort((a, b) => a.number.compareTo(b.number));
+      final merged = {
+        for (final e in _episodes) e.number: e,
+        for (final e in episodes) e.number: e,
+      }.values.toList()..sort((a, b) => a.number.compareTo(b.number));
       setState(() => _episodes = merged);
       await EpisodeCacheService.save(_story.url, episodes);
       _loadWatched();
       if (await FavoritesService.isFavorite(_story.url)) {
-        await FavoritesService.add(_story.copyWith(episodeCount: _story.episodeCount ?? episodes.length));
+        await FavoritesService.add(
+          _story.copyWith(episodeCount: _story.episodeCount ?? episodes.length),
+        );
       }
       if (_isFavorite) await _exportM3u(silent: true);
     } catch (e) {
@@ -308,217 +352,282 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     return Scaffold(
       appBar: AppBar(
         leading: widget.onClose != null
-            ? IconButton(icon: const Icon(Icons.arrow_back), onPressed: widget.onClose)
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                onPressed: widget.onClose,
+              )
             : null,
         title: Text(_story.title),
         actions: [
           IconButton(
             icon: _refreshingAll
-                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Icon(Icons.refresh),
             tooltip: 'Mettre à jour les données et les épisodes',
             onPressed: _refreshingAll ? null : _refreshAll,
           ),
           IconButton(
             icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
-            tooltip: _isFavorite ? 'Retirer des favoris' : 'Ajouter aux favoris',
+            tooltip: _isFavorite
+                ? 'Retirer des favoris'
+                : 'Ajouter aux favoris',
             onPressed: _toggleFavorite,
           ),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  _story.imageUrl,
-                  height: 240,
-                  fit: BoxFit.cover,
-                  errorBuilder: (c, e, st) => const SizedBox(
+      body: RefreshIndicator(
+        onRefresh: _refreshAll,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.network(
+                    _story.imageUrl,
                     height: 240,
-                    child: Icon(Icons.broken_image_outlined, size: 48),
+                    fit: BoxFit.cover,
+                    errorBuilder: (c, e, st) => const SizedBox(
+                      height: 240,
+                      child: Icon(Icons.broken_image_outlined, size: 48),
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Text(_story.title, style: Theme.of(context).textTheme.titleLarge),
-            for (final entry in {'tag': 'Tags', 'genre': 'Genres', 'provider': 'Fournisseur'}.entries)
-              if (_taxonomy[entry.key]?.isNotEmpty ?? false) ...[
-                const SizedBox(height: 8),
-                Text(entry.value, style: Theme.of(context).textTheme.labelMedium),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final name in _taxonomy[entry.key]!)
-                      Chip(label: Text(entry.key == 'tag' ? '#$name' : name)),
-                  ],
-                ),
-              ],
-            const SizedBox(height: 12),
-            if (_loadingDetail)
-              const Center(child: CircularProgressIndicator())
-            else if (_story.description != null && _story.description!.isNotEmpty)
-              Text(_story.description!),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Text(
-                  _story.episodeCount != null
-                      ? '${_story.episodeCount} épisodes'
-                      : 'Nombre d’épisodes inconnu',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const Spacer(),
-                if (_loadingCount)
-                  const SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  IconButton(
-                    icon: const Icon(Icons.refresh, size: 20),
-                    tooltip: 'Mettre à jour le nombre d’épisodes',
-                    onPressed: _refreshEpisodeCount,
+              const SizedBox(height: 16),
+              Text(_story.title, style: Theme.of(context).textTheme.titleLarge),
+              for (final entry in {
+                'tag': 'Tags',
+                'genre': 'Genres',
+                'provider': 'Fournisseur',
+              }.entries)
+                if (_taxonomy[entry.key]?.isNotEmpty ?? false) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    entry.value,
+                    style: Theme.of(context).textTheme.labelMedium,
                   ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(_error!, style: const TextStyle(color: Colors.red)),
-              if (_failedEpisode != null) ...[
-                const SizedBox(height: 4),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => _openEpisodeOnSite(_failedEpisode!),
-                    icon: const Icon(Icons.open_in_browser, size: 18),
-                    label: Text('Ouvrir l’épisode $_failedEpisode sur le site'),
-                  ),
-                ),
-              ],
-            ],
-            const SizedBox(height: 24),
-            if (_loadingEpisodes) ...[
-              if (_episodeTotal > 0)
-                LinearProgressIndicator(value: _episodeDone / _episodeTotal)
-              else
-                const LinearProgressIndicator(),
-              const SizedBox(height: 4),
-              Text(
-                _episodeTotal > 0
-                    ? '$_episodeDone / $_episodeTotal (${(_episodeDone * 100 ~/ _episodeTotal)}%)'
-                    : 'Récupération…',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (episodeCount == 0 && !_loadingEpisodes)
-              FilledButton.icon(
-                onPressed: _loadEpisodes,
-                icon: const Icon(Icons.download),
-                label: const Text('Charger les épisodes'),
-              ),
-            if (_progress != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'Reprendre : épisode ${_progress!['episode']}'
-                '${_progress!['position']! > 0 ? ' (${_progress!['position']}s)' : ''}',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ],
-            if (episodeCount > 0) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text('Épisodes', style: Theme.of(context).textTheme.titleMedium),
-                  ),
+                  const SizedBox(height: 4),
                   Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
-                      if (_episodes.isNotEmpty)
-                        TextButton.icon(
-                          onPressed: () => _exportM3u(),
-                          icon: const Icon(Icons.playlist_play, size: 18),
-                          label: const Text('M3U'),
-                        ),
-                      if (_loadingEpisodes)
-                        TextButton.icon(
-                          onPressed: () {
-                            _cancelled = true;
-                            NartodramaService.cancelExtract();
-                          },
-                          icon: const Icon(Icons.stop, size: 18),
-                          label: const Text('Stopper'),
-                        )
-                      else if (_episodes.length < episodeCount)
-                        TextButton.icon(
-                          onPressed: _loadingEpisode != null ? null : _loadEpisodes,
-                          icon: const Icon(Icons.download, size: 18),
-                          label: const Text('Tout charger'),
-                        ),
+                      for (final name in _taxonomy[entry.key]!)
+                        Chip(label: Text(entry.key == 'tag' ? '#$name' : name)),
                     ],
                   ),
                 ],
-              ),
+              const SizedBox(height: 12),
+              if (_loadingDetail)
+                const Center(child: CircularProgressIndicator())
+              else if (_story.description != null &&
+                  _story.description!.isNotEmpty)
+                Text(_story.description!),
               const SizedBox(height: 8),
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: episodeCount,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (ctx, i) {
-                  final number = i + 1;
-                  final ep = _episodes.where((e) => e.number == number).firstOrNull;
-                  if (ep == null) {
-                    return ListTile(
-                      leading: CircleAvatar(child: Text('$number')),
-                      title: Text('Épisode $number'),
-                      trailing: _loadingEpisode == number
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.download_outlined),
-                      onTap: _loadingEpisodes || _loadingEpisode != null ? null : () => _loadSingleEpisode(number),
-                    );
-                  }
-                  final watched = _watched.contains(ep.url);
-                  return ListTile(
-                    leading: watched
-                        ? const CircleAvatar(
-                            backgroundColor: Colors.green,
-                            child: Icon(Icons.check, color: Colors.white),
+              Row(
+                children: [
+                  Text(
+                    _story.episodeCount != null
+                        ? '${_story.episodeCount} épisodes'
+                        : 'Nombre d’épisodes inconnu',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const Spacer(),
+                  if (_loadingCount)
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  else
+                    IconButton(
+                      icon: const Icon(Icons.refresh, size: 20),
+                      tooltip: 'Mettre à jour le nombre d’épisodes',
+                      onPressed: _refreshEpisodeCount,
+                    ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 8),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+                if (_failedEpisode != null) ...[
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _openEpisodeOnSite(_failedEpisode!),
+                      icon: const Icon(Icons.open_in_browser, size: 18),
+                      label: Text(
+                        'Ouvrir l’épisode $_failedEpisode sur le site',
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+              const SizedBox(height: 24),
+              if (_loadingEpisodes) ...[
+                if (_episodeTotal > 0)
+                  LinearProgressIndicator(value: _episodeDone / _episodeTotal)
+                else
+                  const LinearProgressIndicator(),
+                const SizedBox(height: 4),
+                Text(
+                  _episodeTotal > 0
+                      ? '$_episodeDone / $_episodeTotal (${(_episodeDone * 100 ~/ _episodeTotal)}%)'
+                      : 'Récupération…',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+              ],
+              if (episodeCount == 0 && !_loadingEpisodes)
+                FilledButton.icon(
+                  onPressed: _loadEpisodes,
+                  icon: const Icon(Icons.download),
+                  label: const Text('Charger les épisodes'),
+                ),
+              if (_progress != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Reprendre : épisode ${_progress!['episode']}'
+                  '${_progress!['position']! > 0 ? ' (${_progress!['position']}s)' : ''}',
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ],
+              if (episodeCount > 0) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        'Épisodes',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    Wrap(
+                      children: [
+                        if (_episodes.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: () => _exportM3u(),
+                            icon: const Icon(Icons.playlist_play, size: 18),
+                            label: const Text('M3U'),
+                          ),
+                        if (_loadingEpisodes)
+                          TextButton.icon(
+                            onPressed: () {
+                              _cancelled = true;
+                              NartodramaService.cancelExtract();
+                            },
+                            icon: const Icon(Icons.stop, size: 18),
+                            label: const Text('Stopper'),
                           )
-                        : CircleAvatar(child: Text('${ep.number}')),
-                    title: Text(ep.title,
+                        else if (_episodes.length < episodeCount)
+                          TextButton.icon(
+                            onPressed: _loadingEpisode != null
+                                ? null
+                                : _loadEpisodes,
+                            icon: const Icon(Icons.download, size: 18),
+                            label: const Text('Tout charger'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ListView.separated(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: episodeCount,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (ctx, i) {
+                    final number = i + 1;
+                    final ep = _episodes
+                        .where((e) => e.number == number)
+                        .firstOrNull;
+                    if (ep == null) {
+                      return ListTile(
+                        leading: CircleAvatar(child: Text('$number')),
+                        title: Text('Épisode $number'),
+                        trailing: _loadingEpisode == number
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.download_outlined),
+                        onTap: _loadingEpisodes || _loadingEpisode != null
+                            ? null
+                            : () => _loadSingleEpisode(number),
+                      );
+                    }
+                    final watched = _watched.contains(ep.url);
+                    return ListTile(
+                      leading: watched
+                          ? const CircleAvatar(
+                              backgroundColor: Colors.green,
+                              child: Icon(Icons.check, color: Colors.white),
+                            )
+                          : CircleAvatar(child: Text('${ep.number}')),
+                      title: Text(
+                        ep.title,
                         style: TextStyle(
                           color: watched ? Colors.grey : null,
-                          decoration: watched ? TextDecoration.lineThrough : null,
-                        )),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.play_arrow),
-                      tooltip: 'Regarder',
-                      onPressed: () async {
+                          decoration: watched
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.play_arrow),
+                        tooltip: 'Regarder',
+                        onPressed: () async {
+                          final navigator = Navigator.of(context);
+                          await WatchedService.markWatched(ep.url);
+                          if (!mounted) {
+                            return;
+                          }
+                          setState(() => _watched = {..._watched, ep.url});
+                          await navigator.push(
+                            MaterialPageRoute(
+                              builder: (_) => PlayerScreen(
+                                episode: ep,
+                                playlist: _episodes,
+                                seriesUrl: _story.url,
+                              ),
+                            ),
+                          );
+                          if (mounted) {
+                            _loadWatched();
+                            _loadProgress();
+                          }
+                        },
+                      ),
+                      onTap: () async {
                         final navigator = Navigator.of(context);
                         await WatchedService.markWatched(ep.url);
-                        if (!mounted) return;
+                        if (!mounted) {
+                          return;
+                        }
                         setState(() => _watched = {..._watched, ep.url});
                         await navigator.push(
                           MaterialPageRoute(
-                            builder: (_) => PlayerScreen(episode: ep, playlist: _episodes, seriesUrl: _story.url),
+                            builder: (_) => PlayerScreen(
+                              episode: ep,
+                              playlist: _episodes,
+                              seriesUrl: _story.url,
+                            ),
                           ),
                         );
                         if (mounted) {
@@ -526,27 +635,12 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                           _loadProgress();
                         }
                       },
-                    ),
-                    onTap: () async {
-                      final navigator = Navigator.of(context);
-                      await WatchedService.markWatched(ep.url);
-                      if (!mounted) return;
-                      setState(() => _watched = {..._watched, ep.url});
-                      await navigator.push(
-                        MaterialPageRoute(
-                          builder: (_) => PlayerScreen(episode: ep, playlist: _episodes, seriesUrl: _story.url),
-                        ),
-                      );
-                      if (mounted) {
-                        _loadWatched();
-                        _loadProgress();
-                      }
-                    },
-                  );
-                },
-              ),
+                    );
+                  },
+                ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );

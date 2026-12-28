@@ -30,10 +30,13 @@ class StoryCard extends StatelessWidget {
                   Image.network(
                     story.imageUrl,
                     fit: BoxFit.cover,
-                    errorBuilder: (c, e, st) => const Center(child: Icon(Icons.broken_image_outlined)),
+                    errorBuilder: (c, e, st) =>
+                        const Center(child: Icon(Icons.broken_image_outlined)),
                     loadingBuilder: (ctx, child, progress) {
                       if (progress == null) return child;
-                      return const Center(child: CircularProgressIndicator(strokeWidth: 2));
+                      return const Center(
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      );
                     },
                   ),
                   if (story.isFavorite)
@@ -45,7 +48,11 @@ class StoryCard extends StatelessWidget {
                         shape: const CircleBorder(),
                         child: Padding(
                           padding: const EdgeInsets.all(4),
-                          child: Icon(Icons.star, color: Colors.amber, size: 16),
+                          child: Icon(
+                            Icons.star,
+                            color: Colors.amber,
+                            size: 16,
+                          ),
                         ),
                       ),
                     ),
@@ -57,11 +64,18 @@ class StoryCard extends StatelessWidget {
                         color: Colors.black54,
                         shape: const CircleBorder(),
                         child: IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.white, size: 18),
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: Colors.white,
+                            size: 18,
+                          ),
                           onPressed: onRemove,
                           visualDensity: VisualDensity.compact,
                           padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
                         ),
                       ),
                     ),
@@ -73,7 +87,12 @@ class StoryCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(story.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyMedium),
+                  Text(
+                    story.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
                 ],
               ),
             ),
@@ -103,13 +122,14 @@ class StoryGrid extends StatelessWidget {
     final crossAxisCount = width >= 1200
         ? 6
         : width >= 900
-            ? 5
-            : width >= 600
-                ? 4
-                : width >= 400
-                    ? 3
-                    : 2;
+        ? 5
+        : width >= 600
+        ? 4
+        : width >= 400
+        ? 3
+        : 2;
     return GridView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(8),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: crossAxisCount,

@@ -42,12 +42,14 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
     if (widget.active && !oldWidget.active) _load();
   }
 
-  Future<void> _load() async {
-    setState(() => _loading = true);
+  Future<void> _load({bool silent = false}) async {
+    if (!silent || _favorites.isEmpty) setState(() => _loading = true);
     try {
       final list = await FavoritesService.load();
       if (!mounted) return;
-      final sorted = [...list]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+      final sorted = [
+        ...list,
+      ]..sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
       setState(() {
         _favorites = sorted;
         _loading = false;
@@ -74,13 +76,24 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
       appBar: AppBar(title: const Text('Favoris')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : _favorites.isEmpty
-              ? const Center(child: Text('Aucun favori'))
-              : StoryGrid(
-                  stories: _favorites,
-                  onTap: _open,
-                  onRemove: _remove,
-                ),
+          : RefreshIndicator(
+              onRefresh: () => _load(silent: true),
+              child: _favorites.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [
+                        SizedBox(
+                          height: 360,
+                          child: Center(child: Text('Aucun favori')),
+                        ),
+                      ],
+                    )
+                  : StoryGrid(
+                      stories: _favorites,
+                      onTap: _open,
+                      onRemove: _remove,
+                    ),
+            ),
     );
   }
 }
