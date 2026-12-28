@@ -66,19 +66,30 @@ class NartodramaService {
     finally { await headless.dispose(); }
   }
 
+  static const String defaultLang = 'fr-FR';
+
+  // Garantit lang=fr-FR par défaut sur les URLs de nartodrama.com (sinon le site sert en id-ID).
+  static String withDefaultLang(String url, {String lang = defaultLang}) {
+    final uri = Uri.parse(url);
+    if (!uri.host.contains('nartodrama.com')) return url;
+    final params = Map<String, String>.from(uri.queryParameters)..['lang'] = lang;
+    return uri.replace(queryParameters: params).toString();
+  }
+
   // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
   // l'URL finale contenant le slug d'épisodes.
   static Future<String> resolveUrl(String url) async {
-    if (url.contains('/detail/watch/')) return url;
+    if (url.contains('/detail/watch/')) return withDefaultLang(url);
+    final target = withDefaultLang(url);
     try {
       final client = HttpClient();
-      final req = await client.getUrl(Uri.parse(url));
+      final req = await client.getUrl(Uri.parse(target));
       final res = await req.close();
       await res.drain();
       client.close();
-      return res.redirects.isNotEmpty ? res.redirects.last.location.toString() : url;
+      return withDefaultLang(res.redirects.isNotEmpty ? res.redirects.last.location.toString() : target);
     } catch (_) {
-      return url;
+      return target;
     }
   }
 
@@ -848,7 +859,7 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
 
   // ---------- Détail d'une histoire (description + tags) ----------
   static Future<StoryDetail> fetchStoryDetail(String url) async {
-    final resolved = await resolveUrl(url);
+    final resolved = withDefaultLang(await resolveUrl(withDefaultLang(url)));
     if (!kIsWeb && Platform.isLinux) {
       return _fetchStoryDetailWithNode(resolved);
     }
@@ -1365,7 +1376,8 @@ const origin = 'https://nartodrama.com';
     return _fetchListingWithWebView(url);
   }
 
-  static Future<List<Story>> _fetchListingWithNode(String url) async {
+  static Future<List<Story>> _fetchListingWithNode(String rawUrl) async {
+    final url = withDefaultLang(rawUrl);
     final tmp = Directory.systemTemp.createTempSync('showdrama_listing_');
     final scriptPath = '${tmp.path}/listing.js';
     final script = r'''
@@ -1433,7 +1445,8 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
     )).toList();
   }
 
-  static Future<List<Story>> _fetchListingWithWebView(String url) async {
+  static Future<List<Story>> _fetchListingWithWebView(String rawUrl) async {
+    final url = withDefaultLang(rawUrl);
     final completer = Completer<List<Story>>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
