@@ -32,12 +32,17 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 
   Future<void> _load() async {
     setState(() => _loading = true);
-    final list = await FavoritesService.load();
-    if (!mounted) return;
-    setState(() {
-      _favorites = list;
-      _loading = false;
-    });
+    try {
+      final list = await FavoritesService.load();
+      if (!mounted) return;
+      setState(() {
+        _favorites = list;
+        _loading = false;
+      });
+    } catch (e) {
+      debugPrint('favorites load failed: $e');
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   Future<void> _remove(int index) async {

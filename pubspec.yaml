@@ -51,6 +51,7 @@ dependencies:
 
   # Base de données SQLite interne.
   sqflite: ^2.4.1
+  sqflite_common_ffi: ^2.3.4
   path: ^1.9.0
 
   # Accès aux dossiers de l'application (export M3U).

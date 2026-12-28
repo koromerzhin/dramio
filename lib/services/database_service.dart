@@ -1,9 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../models/episode.dart';
 import '../models/story.dart';
@@ -22,6 +23,10 @@ class DatabaseService {
   }
 
   Future<Database> _open() async {
+    if (Platform.isLinux || Platform.isWindows) {
+      sqfliteFfiInit();
+      databaseFactory = databaseFactoryFfi;
+    }
     final dir = await getApplicationDocumentsDirectory();
     final path = p.join(dir.path, 'showdrama.db');
     return openDatabase(
