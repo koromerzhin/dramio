@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../models/story.dart';
 import '../services/database_service.dart';
+import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
@@ -16,6 +18,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const int _pageSize = 24;
   int _page = 1;
+  int _visibleCount = _pageSize;
+  late final ScrollController _scrollController = ScrollController()..addListener(_onScroll);
   bool _loadingStories = true;
   String? _error;
   List<Story> _stories = [];
@@ -38,8 +42,67 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) _loadStories();
   }
 
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    if (_scrollController.position.extentAfter < 300 &&
+        _visibleCount < _stories.length) {
+      setState(() {
+        _visibleCount = (_visibleCount + _pageSize).clamp(0, _stories.length);
+      });
+    }
+  }
+
+  Future<void> _toggleFavoriteFromGrid(int index) async {
+    final story = _stories[index];
+    await HapticFeedback.mediumImpact();
+    if (story.isFavorite) {
+      await FavoritesService.remove(story.url);
+      if (!mounted) return;
+      setState(() {
+        _stories[index] = story.copyWith(isFavorite: false);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Retiré des favoris')),
+      );
+    } else {
+      await FavoritesService.add(story);
+      if (!mounted) return;
+      setState(() {
+        _stories.removeAt(index);
+        if (_visibleCount > _pageSize) _visibleCount -= 1;
+        _visibleCount = _visibleCount.clamp(_pageSize, _stories.length).toInt();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${story.title} ajouté aux favoris')),
+      );
+    }
+  }
+
+  void _goToPage(int target) {
+    final totalPages = (_stories.length / _pageSize).ceil().clamp(1, 9999);
+    final page = target.clamp(1, totalPages);
+    final targetCount = (page * _pageSize).clamp(_pageSize, _stories.length);
+    setState(() {
+      _page = page;
+      if (targetCount > _visibleCount) _visibleCount = targetCount;
+    });
+    if (_scrollController.hasClients) {
+      final width = MediaQuery.of(context).size.width;
+      final cross = StoryGrid.crossAxisCountFor(width);
+      final cellWidth = (width - 16 - (cross - 1) * 8) / cross;
+      final rowHeight = cellWidth / 0.62 + 8;
+      final offset = ((page - 1) * _pageSize ~/ cross) * rowHeight;
+      _scrollController.animateTo(
+        offset.clamp(0.0, _scrollController.position.maxScrollExtent).toDouble(),
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
   @override
   void dispose() {
+    _scrollController.dispose();
     selectedStoryNotifier.removeListener(_onStoryClosed);
     DatabaseService.changeNotifier.removeListener(_onDatabaseChanged);
     super.dispose();
@@ -66,7 +129,8 @@ class _HomeScreenState extends State<HomeScreen> {
             );
           setState(() {
             _stories = sorted;
-            if (force) _page = 1;
+            _page = 1;
+            _visibleCount = _pageSize;
           });
           return;
         }
@@ -110,6 +174,7 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _stories = sorted;
         _page = 1;
+        _visibleCount = _pageSize;
       });
     } catch (e) {
       if (mounted) {
@@ -129,75 +194,46 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildPagedGrid() {
+    final end = _visibleCount.clamp(0, _stories.length);
+    final shownStories = _stories.sublist(0, end);
+    final hasMore = _visibleCount < _stories.length;
     final totalPages = (_stories.length / _pageSize).ceil().clamp(1, 9999);
-    final page = _page.clamp(1, totalPages);
-    final start = (page - 1) * _pageSize;
-    final end = (start + _pageSize).clamp(0, _stories.length);
-    final pageStories = _stories.sublist(start, end);
     return Column(
       children: [
         Expanded(
-          child: RefreshIndicator(
-            onRefresh: () => _loadStories(force: true),
-            child: StoryGrid(
-              stories: pageStories,
-              onTap: (i) => _openStory(start + i),
+          child: GestureDetector(
+            onHorizontalDragEnd: (details) {
+              final v = details.primaryVelocity ?? 0;
+              if (v < -200) {
+                _goToPage(_page + 1);
+              } else if (v > 200) {
+                _goToPage(_page - 1);
+              }
+            },
+            child: RefreshIndicator(
+              onRefresh: () => _loadStories(force: true),
+              child: StoryGrid(
+                controller: _scrollController,
+                stories: shownStories,
+                onTap: _openStory,
+                onLongPress: _toggleFavoriteFromGrid,
+              ),
             ),
           ),
         ),
-        if (totalPages > 1)
-          SafeArea(
-            top: false,
-            child: Row(
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.chevron_left),
-                  tooltip: 'Page précédente',
-                  onPressed: page > 1
-                      ? () => setState(() => _page = page - 1)
-                      : null,
-                ),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: List.generate(totalPages, (i) {
-                        final p = i + 1;
-                        final active = p == page;
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: TextButton(
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(36, 36),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              backgroundColor: active
-                                  ? Theme.of(context)
-                                        .colorScheme
-                                        .primaryContainer
-                                  : null,
-                            ),
-                            onPressed: active
-                                ? null
-                                : () => setState(() => _page = p),
-                            child: Text('$p'),
-                          ),
-                        );
-                      }),
-                    ),
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right),
-                  tooltip: 'Page suivante',
-                  onPressed: page < totalPages
-                      ? () => setState(() => _page = page + 1)
-                      : null,
-                ),
-              ],
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              hasMore
+                  ? '$end / ${_stories.length} histoires · défilez ou glissez pour voir plus'
+                  : '${_stories.length} histoires (page $_page / $totalPages)',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+        ),
       ],
     );
   }
@@ -219,10 +255,12 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: () => showDialog<void>(
               context: context,
               builder: (ctx) => AlertDialog(
-                title: const Text('Mettre en favoris'),
+                title: const Text('Astuces'),
                 content: const Text(
-                  "Ouvrez une histoire, puis appuyez sur l'étoile en haut a droite de la fiche pour l'ajouter aux favoris. "
-                  "Retrouvez-les dans l'onglet Favoris en bas.",
+                  "• Appui long sur une carte : ajouter/retirer des favoris.\n"
+                  "• Glisser gauche/droite : page suivante/précédente.\n"
+                  "• Défiler vers le bas : charger plus d’histoires.\n"
+                  "• Tirer vers le bas : mettre à jour le catalogue.",
                 ),
                 actions: [
                   TextButton(

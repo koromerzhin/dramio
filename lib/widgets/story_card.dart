@@ -8,11 +8,13 @@ class StoryCard extends StatelessWidget {
     required this.story,
     required this.onTap,
     this.onRemove,
+    this.onLongPress,
   });
 
   final Story story;
   final VoidCallback onTap;
   final VoidCallback? onRemove;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -20,6 +22,7 @@ class StoryCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
+        onLongPress: onLongPress,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -110,25 +113,31 @@ class StoryGrid extends StatelessWidget {
     required this.stories,
     required this.onTap,
     this.onRemove,
+    this.onLongPress,
+    this.controller,
   });
 
   final List<Story> stories;
   final void Function(int index) onTap;
   final void Function(int index)? onRemove;
+  final void Function(int index)? onLongPress;
+  final ScrollController? controller;
+
+  static int crossAxisCountFor(double width) => width >= 1200
+      ? 6
+      : width >= 900
+      ? 5
+      : width >= 600
+      ? 4
+      : width >= 400
+      ? 3
+      : 2;
 
   @override
   Widget build(BuildContext context) {
-    final width = MediaQuery.of(context).size.width;
-    final crossAxisCount = width >= 1200
-        ? 6
-        : width >= 900
-        ? 5
-        : width >= 600
-        ? 4
-        : width >= 400
-        ? 3
-        : 2;
+    final crossAxisCount = crossAxisCountFor(MediaQuery.of(context).size.width);
     return GridView.builder(
+      controller: controller,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(8),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -142,6 +151,7 @@ class StoryGrid extends StatelessWidget {
         story: stories[i],
         onTap: () => onTap(i),
         onRemove: onRemove == null ? null : () => onRemove!(i),
+        onLongPress: onLongPress == null ? null : () => onLongPress!(i),
       ),
     );
   }

@@ -92,6 +92,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                       stories: _favorites,
                       onTap: _open,
                       onRemove: _remove,
+                      onLongPress: _remove,
                     ),
             ),
     );
