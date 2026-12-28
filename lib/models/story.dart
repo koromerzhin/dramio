@@ -6,6 +6,7 @@ class Story {
     this.description,
     this.tags = const [],
     this.episodeCount,
+    this.isFavorite = false,
   });
 
   final String title;
@@ -14,14 +15,16 @@ class Story {
   final String? description;
   final List<String> tags;
   final int? episodeCount;
+  final bool isFavorite;
 
-  Story copyWith({String? title, String? imageUrl, String? url, String? description, List<String>? tags, int? episodeCount}) => Story(
+  Story copyWith({String? title, String? imageUrl, String? url, String? description, List<String>? tags, int? episodeCount, bool? isFavorite}) => Story(
         title: title ?? this.title,
         imageUrl: imageUrl ?? this.imageUrl,
         url: url ?? this.url,
         description: description ?? this.description,
         tags: tags ?? this.tags,
         episodeCount: episodeCount ?? this.episodeCount,
+        isFavorite: isFavorite ?? this.isFavorite,
       );
 
   Map<String, dynamic> toJson() => {
@@ -31,6 +34,7 @@ class Story {
         'description': description,
         'tags': tags,
         'episodeCount': episodeCount,
+        'isFavorite': isFavorite,
       };
 
   factory Story.fromJson(Map<String, dynamic> json) => Story(
@@ -40,5 +44,6 @@ class Story {
         description: json['description'] as String?,
         tags: (json['tags'] as List?)?.cast<String>() ?? const [],
         episodeCount: (json['episodeCount'] as num?)?.toInt(),
+        isFavorite: (json['isFavorite'] as bool?) ?? false,
       );
 }

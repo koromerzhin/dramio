@@ -170,7 +170,7 @@ class DatabaseService {
       'description': story.description,
       'tags': jsonEncode(story.tags),
       'episode_count': story.episodeCount,
-      'is_favorite': isFavorite ? 1 : (await _isFavorite(database, story.url) ? 1 : 0),
+      'is_favorite': (isFavorite || story.isFavorite) ? 1 : (await _isFavorite(database, story.url) ? 1 : 0),
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
@@ -237,6 +237,7 @@ class DatabaseService {
     description: r['description'] as String?,
     tags: (r['tags'] == null) ? const [] : (jsonDecode(r['tags'] as String) as List).cast<String>(),
     episodeCount: (r['episode_count'] as num?)?.toInt(),
+    isFavorite: (r['is_favorite'] as int? ?? 0) == 1,
   );
 
   // --- Episodes ---

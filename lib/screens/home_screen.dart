@@ -23,6 +23,19 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _loadStories();
+    selectedStoryNotifier.addListener(_onStoryClosed);
+  }
+
+  void _onStoryClosed() {
+    if (selectedStoryNotifier.value == null && mounted) {
+      _loadStories();
+    }
+  }
+
+  @override
+  void dispose() {
+    selectedStoryNotifier.removeListener(_onStoryClosed);
+    super.dispose();
   }
 
   Future<void> _saveRecent(Story story) async {

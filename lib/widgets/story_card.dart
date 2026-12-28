@@ -54,6 +54,19 @@ class StoryCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  if (story.isFavorite)
+                    Positioned(
+                      top: 4,
+                      left: 4,
+                      child: Material(
+                        color: Colors.black54,
+                        shape: const CircleBorder(),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(Icons.star, color: Colors.amber, size: 16),
+                        ),
+                      ),
+                    ),
                   if (onRemove != null)
                     Positioned(
                       top: 4,
