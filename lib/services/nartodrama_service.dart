@@ -154,6 +154,12 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   await page.waitForTimeout(6000);
   await page.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
   const html = await page.content();
+  if (html.indexOf('"is_playable":true') < 0 && html.indexOf('"is_playable":false') >= 0) {
+    await browser.close();
+    console.error('EPISODE_ERROR premium');
+    console.log('[]');
+    return;
+  }
   const i = html.indexOf('eyJtb3ZpZV9pZCI');
   let j = i;
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
@@ -171,6 +177,14 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         await attemptPage.waitForTimeout(6000);
         await attemptPage.evaluate(() => { try { if (window.Swal) window.Swal.close(); } catch (e) {} document.querySelectorAll('.swal2-container').forEach(e => e.remove()); });
         const attemptHtml = await attemptPage.content();
+        if (attemptHtml.indexOf('\"is_playable\":true') < 0 && attemptHtml.indexOf('\"is_playable\":false') >= 0) {
+          await attemptBrowser.close();
+          attemptBrowser = null;
+          await browser.close();
+          console.error('EPISODE_ERROR premium');
+          console.log('[]');
+          return;
+        }
         const ti = attemptHtml.indexOf('eyJtb3ZpZV9pZCI');
         let tj = ti;
         while (tj < attemptHtml.length && !'"&<> '.includes(attemptHtml[tj])) tj++;
@@ -314,6 +328,9 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   try { if (window.Swal) window.Swal.close(); } catch (e) {}
   document.querySelectorAll('.swal2-container').forEach(e => e.remove());
   const html = document.documentElement.outerHTML;
+  if (html.indexOf('"is_playable":true') < 0 && html.indexOf('"is_playable":false') >= 0) {
+    return JSON.stringify({error:'premium'});
+  }
   const i = html.indexOf('eyJtb3ZpZV9pZCI');
   if (i < 0) return JSON.stringify({error:'token not found'});
   let j = i;
@@ -418,6 +435,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
             final js = '''
               try {
                 const html = document.documentElement.outerHTML;
+                if (html.indexOf('"is_playable":true') < 0 && html.indexOf('"is_playable":false') >= 0) return 'premium';
                 const i = html.indexOf('eyJtb3ZpZV9pZCI');
                 if (i < 0) return null;
                 let j = i;
@@ -444,6 +462,10 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         final url = await completer.future.timeout(const Duration(seconds: 45));
         await headless.dispose();
         headless = null;
+        if (url == 'premium') {
+          lastError = 'premium';
+          break;
+        }
         if (url != null && url.isNotEmpty) {
           return [Episode(number: episodeNumber, url: url)];
         }
@@ -455,6 +477,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       }
       await Future.delayed(const Duration(seconds: 2));
     }
+    if (lastError == 'premium') throw Exception('premium');
     throw Exception('Épisode $episodeNumber temporairement indisponible: $lastError');
   }
 
