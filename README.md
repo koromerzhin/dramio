@@ -94,6 +94,7 @@ Deux workflows GitHub Actions sont configurés dans `.github/workflows/` :
 ### Signature Android (release)
 
 - **Keystore local** : `~/.android/dramio-release.jks` (alias `dramio`, RSA 4096). Ses paramètres (mot de passe, chemin) sont lus depuis `android/key.properties` — ce fichier et les `*.jks`/`*.keystore` sont ignorés par git et ne doivent **jamais** être commités.
+- **Minification R8 désactivée en release** : `isMinifyEnabled = false` dans `build.gradle.kts` (R8 supprimait des classes Room/WorkManager provoquant un crash au lancement de l'APK release).
 - **CI GitHub Actions** : `release.yml` reconstruit `key.properties` à partir des secrets GitHub `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD` et `KEY_ALIAS` avant `flutter build apk --release`.
 - **Sans `android/key.properties`** : un build release local retombe sur la signature debug (confort développement). La CI release, elle, utilise toujours la vraie clé.
 - **Sauvegarde indispensable** : conserve précieusement le fichier `.jks` et son mot de passe (`android/key.properties`). Sans cette clé, impossible de publier une mise à jour qui s’installe par-dessus l’application existante.

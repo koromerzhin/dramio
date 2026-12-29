@@ -55,6 +55,9 @@ android {
 
     buildTypes {
         release {
+            // R8 (minification/obfuscation) casse la réflexion Room/WorkManager (WorkDatabase_Impl introuvable au démarrage).
+            isMinifyEnabled = false
+            isShrinkResources = false
             // Signe avec la vraie clé si key.properties est présent (local / CI secrets),
             // sinon retombe sur debug pour ne pas bloquer un build local sans secrets.
             signingConfig = if (hasReleaseKeystore) {
