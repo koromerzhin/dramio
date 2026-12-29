@@ -9,6 +9,7 @@ import '../services/app_settings.dart';
 import '../services/database_service.dart';
 import '../services/episode_cache_service.dart';
 import '../services/nartodrama_service.dart';
+import '../services/offline_download_service.dart';
 import '../services/progress_service.dart';
 import '../services/watched_service.dart';
 
@@ -38,6 +39,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _loading = false;
   bool _advancing = false;
   bool _autoPlay = true;
+  bool _playingLocal = false;
   bool _errorRetried = false;
   String? _errorText;
   StreamSubscription<Tracks>? _tracksSub;
@@ -61,7 +63,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     });
     _errorSub = _player.stream.error.listen((_) {
-      if (mounted && !_loading && !_errorRetried && widget.seriesUrl != null) {
+      if (mounted && !_loading && !_errorRetried && widget.seriesUrl != null && !_playingLocal) {
         _retryWithFreshUrl();
       }
     });
@@ -152,22 +154,34 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _errorRetried = false;
     });
     _listenForDefaults();
+    final seriesUrl = widget.seriesUrl;
+    final localPath = seriesUrl != null
+        ? await OfflineDownloadService.instance.localFileFor(seriesUrl, ep.number)
+        : null;
+    _playingLocal = localPath != null;
     try {
-      if (widget.seriesUrl != null) {
-        await EpisodeCacheService.saveOne(widget.seriesUrl!, ep);
+      if (seriesUrl != null && ep.url.isNotEmpty) {
+        if (localPath == null) await EpisodeCacheService.saveOne(seriesUrl, ep);
         await WatchedService.markWatched(ep.url);
       }
-      await _player.open(Media(ep.url));
-      if (widget.seriesUrl != null) {
-        final p = await ProgressService.load(widget.seriesUrl!);
+      await _player.open(Media(localPath != null ? 'file://$localPath' : ep.url));
+      if (seriesUrl != null) {
+        final p = await ProgressService.load(seriesUrl);
         if (mounted && p != null && p['episode'] == ep.number && (p['position'] ?? 0) > 0) {
           await _player.seek(Duration(seconds: p['position']!));
         }
       }
     } catch (_) {
-      if (mounted && widget.seriesUrl != null) {
+      if (!mounted) return;
+      if (localPath != null && ep.url.isNotEmpty) {
+        try {
+          await _player.open(Media(ep.url));
+          return;
+        } catch (_) {}
+      }
+      if (widget.seriesUrl != null && localPath == null) {
         await _retryWithFreshUrl();
-      } else if (mounted) {
+      } else {
         setState(() => _errorText = 'Impossible de lire cet épisode.');
       }
     } finally {
@@ -198,10 +212,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// Cherche l'épisode dans la liste, puis dans le cache SQLite, puis sur le site.
   Future<Episode?> _resolveEpisode(int number) async {
+    final seriesUrl = widget.seriesUrl;
+    if (seriesUrl != null) {
+      final local = await OfflineDownloadService.instance.localFileFor(seriesUrl, number);
+      if (local != null) {
+        for (final e in _playlist) {
+          if (e.number == number) return e;
+        }
+        final cachedLocal = await DatabaseService.instance.loadEpisodes(seriesUrl);
+        for (final e in cachedLocal) {
+          if (e.number == number) {
+            _mergeEpisode(e);
+            return e;
+          }
+        }
+        final placeholder = Episode(number: number, url: '');
+        _mergeEpisode(placeholder);
+        return placeholder;
+      }
+    }
     for (final e in _playlist) {
       if (e.number == number && e.url.isNotEmpty) return e;
     }
-    final seriesUrl = widget.seriesUrl;
     if (seriesUrl == null) return null;
     final cached = await DatabaseService.instance.loadEpisodes(seriesUrl);
     for (final e in cached) {

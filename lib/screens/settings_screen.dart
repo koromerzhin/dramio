@@ -6,6 +6,8 @@ import '../services/app_settings.dart';
 import '../services/database_service.dart';
 import '../services/favorites_service.dart';
 import '../services/notification_service.dart';
+import '../services/offline_download_service.dart';
+import 'downloads_screen.dart';
 import '../services/theme_service.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -338,6 +340,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   await db.delete('progress');
                   await db.update('episodes', {'watched': 0});
                 }, 'Progression vidée'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.offline_pin_outlined),
+                title: const Text('Téléchargements hors-ligne'),
+                subtitle: const Text('Voir et gérer les épisodes téléchargés'),
+                onTap: () => Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => const DownloadsScreen())),
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_sweep_outlined),
+                title: const Text('Vider les téléchargements hors-ligne'),
+                subtitle: const Text('Supprime tous les fichiers vidéo téléchargés'),
+                onTap: () => _clear(ctx, 'Supprimer tous les épisodes téléchargés ?', OfflineDownloadService.instance.clearAll, 'Téléchargements supprimés'),
               ),
               ListTile(
                 leading: const Icon(Icons.delete_forever, color: Colors.red),

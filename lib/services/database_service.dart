@@ -44,11 +44,12 @@ class DatabaseService {
     _dbPath = path;
     return openDatabase(
       path,
-      version: 4,
+      version: 5,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createTaxonomyTables(db);
         if (oldVersion < 3) await db.execute('ALTER TABLE stories ADD COLUMN detail_loaded INTEGER NOT NULL DEFAULT 0');
         if (oldVersion < 4) await db.execute('ALTER TABLE stories ADD COLUMN has_new_episode INTEGER NOT NULL DEFAULT 0');
+        if (oldVersion < 5) await _createDownloadsTable(db);
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -94,8 +95,22 @@ class DatabaseService {
           )
         ''');
         await _createTaxonomyTables(db);
+        await _createDownloadsTable(db);
       },
     );
+  }
+
+  static Future<void> _createDownloadsTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS downloads (
+        story_url TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        file_path TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY(story_url, number)
+      )
+    ''');
   }
 
   Future<void> _createTaxonomyTables(Database db) async {
@@ -206,6 +221,8 @@ class DatabaseService {
     _db = null;
     final dir = await getApplicationDocumentsDirectory();
     await deleteDatabase(p.join(dir.path, 'showdrama.db'));
+    final downloadsDir = Directory(p.join(dir.path, 'downloads'));
+    if (downloadsDir.existsSync()) await downloadsDir.delete(recursive: true);
     changeNotifier.value++;
   }
 

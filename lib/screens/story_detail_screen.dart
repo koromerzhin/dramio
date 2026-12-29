@@ -12,6 +12,7 @@ import '../services/episode_cache_service.dart';
 import '../services/favorites_service.dart';
 import '../services/notification_service.dart';
 import '../services/nartodrama_service.dart';
+import '../services/offline_download_service.dart';
 import '../services/progress_service.dart';
 import '../services/watched_service.dart';
 import 'player_screen.dart';
@@ -41,6 +42,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   Set<String> _watched = const {};
   Map<String, int>? _progress;
   Map<String, List<String>> _taxonomy = const {};
+  Map<int, String> _downloadedEps = const {};
   String? _error;
   int? _failedEpisode;
 
@@ -54,8 +56,97 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     _loadWatched();
     _loadProgress();
     _loadCachedEpisodes();
+    _loadDownloads();
+    OfflineDownloadService.changeNotifier.addListener(_loadDownloads);
     _maybeLoadDetail();
     _indexGenresInBackground();
+  }
+
+  @override
+  void dispose() {
+    OfflineDownloadService.changeNotifier.removeListener(_loadDownloads);
+    super.dispose();
+  }
+
+  Future<void> _loadDownloads() async {
+    final map = await OfflineDownloadService.instance.downloadedForStory(_story.url);
+    if (mounted) setState(() => _downloadedEps = map);
+  }
+
+  Future<void> _downloadOffline(int number) async {
+    final remote = _episodes.where((e) => e.number == number).firstOrNull?.url;
+    try {
+      await OfflineDownloadService.instance.download(
+        storyUrl: _story.url,
+        number: number,
+        remoteUrl: remote,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Épisode $number disponible hors-ligne')),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Épisode $number : $msg')));
+    }
+  }
+
+  Future<void> _confirmDeleteDownload(int number) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Supprimer le téléchargement ?'),
+        content: Text('L’épisode $number ne sera plus disponible hors-ligne.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Supprimer')),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await OfflineDownloadService.instance.delete(_story.url, number);
+    }
+  }
+
+  Widget _buildOfflineAction(int number) {
+    final active = OfflineDownloadService.instance.activeFor(_story.url, number);
+    if (active != null) {
+      return Tooltip(
+        message: 'Annuler le téléchargement',
+        child: InkWell(
+          onTap: () => OfflineDownloadService.instance.cancel(_story.url, number),
+          borderRadius: BorderRadius.circular(24),
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                CircularProgressIndicator(
+                  value: active.progress >= 0 ? active.progress : null,
+                  strokeWidth: 2.5,
+                ),
+                const Icon(Icons.close, size: 15),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    if (_downloadedEps.containsKey(number)) {
+      return IconButton(
+        icon: const Icon(Icons.offline_pin, color: Colors.green),
+        tooltip: 'Disponible hors-ligne (appuyer pour supprimer)',
+        onPressed: () => _confirmDeleteDownload(number),
+      );
+    }
+    return IconButton(
+      icon: const Icon(Icons.download_for_offline_outlined),
+      tooltip: 'Télécharger pour hors-ligne',
+      onPressed: () => _downloadOffline(number),
+    );
   }
 
   Future<void> _indexGenresInBackground() async {
@@ -298,6 +389,10 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
 
   Future<void> _resumePlayback(int number) async {
     var ep = _episodes.where((e) => e.number == number).firstOrNull;
+    if (ep == null && _downloadedEps.containsKey(number)) {
+      await _openPlayer(Episode(number: number, url: ''));
+      return;
+    }
     if (ep == null) {
       await _loadSingleEpisode(number);
       if (!mounted) return;
@@ -659,47 +754,45 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                     final ep = _episodes
                         .where((e) => e.number == number)
                         .firstOrNull;
-                    if (ep == null) {
-                      return ListTile(
-                        leading: CircleAvatar(child: Text('$number')),
-                        title: Text('Épisode $number'),
-                        trailing: _loadingEpisode == number
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.download_outlined),
-                        onTap: _loadingEpisodes || _loadingEpisode != null
-                            ? null
-                            : () => _loadSingleEpisode(number),
-                      );
-                    }
-                    final watched = _watched.contains(ep.url);
+                    final isDownloaded = _downloadedEps.containsKey(number);
+                    final watched = ep != null && _watched.contains(ep.url);
                     return ListTile(
                       leading: watched
                           ? const CircleAvatar(
                               backgroundColor: Colors.green,
                               child: Icon(Icons.check, color: Colors.white),
                             )
-                          : CircleAvatar(child: Text('${ep.number}')),
+                          : CircleAvatar(child: Text('$number')),
                       title: Text(
-                        ep.title,
+                        'Épisode $number',
                         style: TextStyle(
                           color: watched ? Colors.grey : null,
-                          decoration: watched
-                              ? TextDecoration.lineThrough
-                              : null,
+                          decoration: watched ? TextDecoration.lineThrough : null,
                         ),
                       ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.play_arrow),
-                        tooltip: 'Regarder',
-                        onPressed: () => _openPlayer(ep),
+                      subtitle: isDownloaded ? const Text('Téléchargé', style: TextStyle(fontSize: 12)) : null,
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildOfflineAction(number),
+                          if (_loadingEpisode == number && !_downloadedEps.containsKey(number))
+                            const SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: Padding(
+                                padding: EdgeInsets.all(8),
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            )
+                          else
+                            IconButton(
+                              icon: const Icon(Icons.play_arrow),
+                              tooltip: 'Regarder',
+                              onPressed: () => _resumePlayback(number),
+                            ),
+                        ],
                       ),
-                      onTap: () => _openPlayer(ep),
+                      onTap: () => _resumePlayback(number),
                     );
                   },
                 ),
