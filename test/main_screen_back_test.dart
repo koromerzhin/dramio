@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -9,18 +11,25 @@ import 'package:dramio/services/story_navigation.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  late String tmpDir;
+
   setUp(() {
+    tmpDir = Directory.systemTemp.createTempSync('dramio_widget_test_').path;
     SharedPreferences.setMockInitialValues({});
     selectedStoryNotifier.value = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('plugins.flutter.io/path_provider'),
-          (call) async => '/tmp/dramio_test',
+          (call) async => tmpDir,
         );
   });
 
   tearDown(() {
     selectedStoryNotifier.value = null;
+    final dir = Directory(tmpDir);
+    if (dir.existsSync()) {
+      dir.deleteSync(recursive: true);
+    }
   });
 
   Future<void> pumpUntil(WidgetTester tester, bool Function() condition) async {
