@@ -45,7 +45,7 @@ class DatabaseService {
     _dbPath = path;
     return openDatabase(
       path,
-      version: 5,
+      version: 6,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createTaxonomyTables(db);
@@ -60,7 +60,12 @@ class DatabaseService {
             'ALTER TABLE stories ADD COLUMN has_new_episode INTEGER NOT NULL DEFAULT 0',
           );
         }
-        if (oldVersion < 5) await _createDownloadsTable(db);
+        if (oldVersion < 5) {
+          await _createDownloadsTable(db);
+        }
+        if (oldVersion < 6) {
+          await db.execute('ALTER TABLE episodes ADD COLUMN subtitle_url TEXT');
+        }
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -84,6 +89,7 @@ class DatabaseService {
             number INTEGER NOT NULL,
             title TEXT,
             url TEXT NOT NULL,
+            subtitle_url TEXT,
             watched INTEGER NOT NULL DEFAULT 0,
             UNIQUE(story_url, number),
             FOREIGN KEY(story_url) REFERENCES stories(url) ON DELETE CASCADE
@@ -747,9 +753,15 @@ class DatabaseService {
   Future<void> saveEpisode(String storyUrl, Episode episode) async {
     final database = await db;
     await _ensureStory(database, storyUrl);
+    final sub = normalizeSubtitleUrl(episode.subtitleUrl);
+    final values = <String, Object?>{
+      'title': episode.title,
+      'url': episode.url,
+      'subtitle_url': ?sub,
+    };
     final updated = await database.update(
       'episodes',
-      {'title': episode.title, 'url': episode.url},
+      values,
       where: 'story_url = ? AND number = ?',
       whereArgs: [storyUrl, episode.number],
     );
@@ -757,8 +769,7 @@ class DatabaseService {
       await database.insert('episodes', {
         'story_url': storyUrl,
         'number': episode.number,
-        'title': episode.title,
-        'url': episode.url,
+        ...values,
         'watched': 0,
       });
     }
@@ -778,6 +789,7 @@ class DatabaseService {
             number: r['number'] as int,
             url: r['url'] as String,
             customTitle: r['title'] as String?,
+            subtitleUrl: r['subtitle_url'] as String?,
           ),
         )
         .toList();

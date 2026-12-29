@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:media_kit_video/media_kit_video_controls/media_kit_video_controls.dart'
+    as mkv;
 
 import '../models/episode.dart';
 import '../services/app_settings.dart';
@@ -43,6 +45,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _autoPlay = true;
   bool _playingLocal = false;
   bool _errorRetried = false;
+  bool _locked = false;
+  String? _externalSubUri;
+  bool _usingExternalSub = false;
   String? _errorText;
   StreamSubscription<Tracks>? _tracksSub;
   StreamSubscription<bool>? _completedSub;
@@ -151,7 +156,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
             break;
           }
         }
-        if (match != null) _player.setSubtitleTrack(match);
+        if (match != null) {
+          _player.setSubtitleTrack(match);
+        } else if (_externalSubUri != null) {
+          _applyExternalSubtitle();
+        }
+      } else if (subMode != 'off' && _externalSubUri != null) {
+        _applyExternalSubtitle();
       }
       _tracksSub?.cancel();
       _tracksSub = null;
@@ -174,14 +185,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
           )
         : null;
     _playingLocal = localPath != null;
+    String? subUri;
+    if (seriesUrl != null) {
+      final localSub = await OfflineDownloadService.instance
+          .localSubtitleFileFor(seriesUrl, ep.number);
+      if (localSub != null) {
+        subUri = Uri.file(localSub).toString();
+      }
+    }
+    subUri ??= normalizeSubtitleUrl(ep.subtitleUrl);
+    _externalSubUri = subUri;
     try {
       if (seriesUrl != null && ep.url.isNotEmpty) {
-        if (localPath == null) await EpisodeCacheService.saveOne(seriesUrl, ep);
+        if (localPath == null) {
+          await EpisodeCacheService.saveOne(seriesUrl, ep);
+        }
         await WatchedService.markWatched(ep.url);
       }
       await _player.open(
         Media(localPath != null ? 'file://$localPath' : ep.url),
       );
+      await _applyExternalSubtitle();
       if (seriesUrl != null) {
         final p = await ProgressService.load(seriesUrl);
         if (mounted &&
@@ -196,6 +220,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (localPath != null && ep.url.isNotEmpty) {
         try {
           await _player.open(Media(ep.url));
+          await _applyExternalSubtitle();
           return;
         } catch (_) {}
       }
@@ -207,6 +232,78 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _externalSubUriAppliedManually() async {
+    final uri = _externalSubUri;
+    if (uri == null) return;
+    try {
+      await _player.setSubtitleTrack(
+        SubtitleTrack.uri(uri, title: 'Sous-titres du site'),
+      );
+      if (mounted) setState(() => _usingExternalSub = true);
+    } catch (_) {}
+  }
+
+  Future<void> _applyExternalSubtitle() async {
+    final uri = _externalSubUri;
+    if (uri == null ||
+        AppSettings.instance.subtitleMode.value == 'off' ||
+        !mounted) {
+      return;
+    }
+    try {
+      await _player.setSubtitleTrack(
+        SubtitleTrack.uri(uri, title: 'Sous-titres du site'),
+      );
+      if (mounted) setState(() => _usingExternalSub = true);
+    } catch (_) {}
+  }
+
+  Widget _buildPlayerControls(VideoState state) {
+    if (_locked) {
+      return Stack(
+        children: [
+          Positioned(
+            top: 8,
+            right: 8,
+            child: SafeArea(
+              child: Material(
+                color: Colors.black54,
+                shape: const CircleBorder(),
+                child: IconButton(
+                  icon: const Icon(Icons.lock_open, color: Colors.white),
+                  tooltip: 'Déverrouiller le lecteur',
+                  onPressed: () => setState(() => _locked = false),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    final theme = mkv.MaterialVideoControlsThemeData(
+      volumeGesture: true,
+      brightnessGesture: true,
+      seekGesture: true,
+      seekOnDoubleTap: true,
+      seekOnDoubleTapEnabledWhileControlsVisible: true,
+      seekOnDoubleTapBackwardDuration: const Duration(seconds: 10),
+      seekOnDoubleTapForwardDuration: const Duration(seconds: 10),
+      topButtonBar: [
+        IconButton(
+          icon: const Icon(Icons.lock_outline, color: Colors.white),
+          tooltip: 'Verrouiller les commandes',
+          onPressed: () => setState(() => _locked = true),
+        ),
+        const Spacer(),
+      ],
+    );
+    return mkv.MaterialVideoControlsTheme(
+      normal: theme,
+      fullscreen: theme,
+      child: mkv.MaterialVideoControls(state),
+    );
   }
 
   Future<void> _retryWithFreshUrl() async {
@@ -356,9 +453,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         : null,
                     onTap: () {
                       _player.setSubtitleTrack(SubtitleTrack.no());
+                      setState(() => _usingExternalSub = false);
                       Navigator.pop(ctx);
                     },
                   ),
+                  if (_externalSubUri != null)
+                    ListTile(
+                      dense: true,
+                      title: const Text('Sous-titres du site'),
+                      subtitle: const Text('Piste externe (nartodrama)'),
+                      trailing: _usingExternalSub && current.subtitle.id != 'no'
+                          ? const Icon(Icons.check, size: 18)
+                          : null,
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        _externalSubUriAppliedManually();
+                      },
+                    ),
                   ...tracks.subtitle
                       .where((s) => s.id != 'no')
                       .map(
@@ -370,6 +481,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                               : null,
                           onTap: () {
                             _player.setSubtitleTrack(s);
+                            setState(() => _usingExternalSub = false);
                             Navigator.pop(ctx);
                           },
                         ),
@@ -466,6 +578,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
         actions: [
           IconButton(
+            icon: Icon(_locked ? Icons.lock : Icons.lock_open),
+            tooltip: _locked
+                ? 'Déverrouiller les commandes'
+                : 'Verrouiller les commandes',
+            onPressed: () => setState(() => _locked = !_locked),
+          ),
+          IconButton(
             icon: Icon(
               _autoPlay ? Icons.play_circle : Icons.play_circle_outline,
               color: _autoPlay ? Theme.of(context).colorScheme.primary : null,
@@ -488,7 +607,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: Stack(
               children: [
                 Center(
-                  child: Video(controller: _controller, fill: Colors.black),
+                  child: Video(
+                    controller: _controller,
+                    fill: Colors.black,
+                    wakelock: true,
+                    controls: _buildPlayerControls,
+                  ),
                 ),
                 if (_loading) const Center(child: CircularProgressIndicator()),
                 if (_errorText != null)
@@ -517,12 +641,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               children: [
                 IconButton(
                   icon: const Icon(Icons.skip_previous),
-                  onPressed: _index > 0 ? _prev : null,
+                  onPressed: _locked || _index == 0 ? null : _prev,
                 ),
                 Text('${_index + 1} / ${_playlist.length}'),
                 IconButton(
                   icon: const Icon(Icons.skip_next),
-                  onPressed: _hasNext && !_advancing ? () => _next() : null,
+                  onPressed: _locked || !_hasNext || _advancing
+                      ? null
+                      : () => _next(),
                 ),
               ],
             ),

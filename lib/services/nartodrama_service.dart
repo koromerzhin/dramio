@@ -15,7 +15,11 @@ import 'database_service.dart';
 import 'genre_mapper.dart';
 
 class NartodramaService {
-  static void _failMainFrameError<T>(Completer<T> completer, WebResourceRequest request, WebResourceError error) {
+  static void _failMainFrameError<T>(
+    Completer<T> completer,
+    WebResourceRequest request,
+    WebResourceError error,
+  ) {
     if (request.isForMainFrame != false && !completer.isCompleted) {
       completer.completeError(Exception('WebView error: ${error.description}'));
     }
@@ -31,7 +35,9 @@ class NartodramaService {
         statusCode: 200,
         reasonPhrase: 'OK',
         headers: const {'Access-Control-Allow-Origin': '*'},
-        data: Uint8List.fromList(utf8.encode('{"ok":false,"message":"prefetch_disabled"}')),
+        data: Uint8List.fromList(
+          utf8.encode('{"ok":false,"message":"prefetch_disabled"}'),
+        ),
       );
     }
     return null;
@@ -44,11 +50,17 @@ class NartodramaService {
     final completer = Completer<dynamic>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/robots.txt')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'),
+      initialUrlRequest: URLRequest(
+        url: WebUri('https://nartodrama.com/robots.txt'),
+      ),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        userAgent: 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+      ),
       onLoadStop: (controller, uri) async {
         if (completer.isCompleted) return;
-        final js = '''
+        final js =
+            '''
         (function() {
           var xhr = new XMLHttpRequest();
           xhr.open('GET', ${jsonEncode(url)}, false);
@@ -62,13 +74,19 @@ class NartodramaService {
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
           completer.complete(decoded);
-        } catch (e) { completer.completeError(e); }
+        } catch (e) {
+          completer.completeError(e);
+        }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
     await headless.run();
-    try { return await completer.future.timeout(const Duration(seconds: 45)); }
-    finally { await headless.dispose(); }
+    try {
+      return await completer.future.timeout(const Duration(seconds: 45));
+    } finally {
+      await headless.dispose();
+    }
   }
 
   static const String defaultLang = 'fr-FR';
@@ -77,20 +95,26 @@ class NartodramaService {
   static String withDefaultLang(String url, {String? lang}) {
     final uri = Uri.parse(url);
     if (!uri.host.contains('nartodrama.com')) return url;
-    final params = Map<String, String>.from(uri.queryParameters)..['lang'] = lang ?? AppSettings.instance.siteLang.value;
+    final params = Map<String, String>.from(uri.queryParameters)
+      ..['lang'] = lang ?? AppSettings.instance.siteLang.value;
     return uri.replace(queryParameters: params).toString();
   }
 
   // Résout les redirections (ex: /search/import?... -> /detail/watch/...) pour obtenir
   // l'URL finale contenant le slug d'épisodes.
-  static const MethodChannel _nativeChannel = MethodChannel('dramio/notifications');
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'dramio/notifications',
+  );
 
   static Future<String> resolveUrl(String rawUrl) async {
     final target = withDefaultLang(rawUrl);
     if (target.contains('/detail/watch/')) return target;
     if (!kIsWeb && Platform.isAndroid) {
       try {
-        final resolved = await _nativeChannel.invokeMethod<String>('resolveUrl', {'url': target});
+        final resolved = await _nativeChannel.invokeMethod<String>(
+          'resolveUrl',
+          {'url': target},
+        );
         if (resolved != null && resolved.isNotEmpty) return resolved;
       } catch (_) {}
       return target;
@@ -101,7 +125,11 @@ class NartodramaService {
       final res = await req.close();
       await res.drain();
       client.close();
-      return withDefaultLang(res.redirects.isNotEmpty ? res.redirects.last.location.toString() : target);
+      return withDefaultLang(
+        res.redirects.isNotEmpty
+            ? res.redirects.last.location.toString()
+            : target,
+      );
     } catch (_) {
       return target;
     }
@@ -111,17 +139,32 @@ class NartodramaService {
 
   static void cancelExtract() => _runningExtract?.kill();
 
-  static Future<List<Episode>> extract(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress, void Function(Episode)? onEpisode}) async {
+  static Future<List<Episode>> extract(
+    String seriesUrl, {
+    int? episodeNumber,
+    void Function(int done, int total)? onProgress,
+    void Function(Episode)? onEpisode,
+  }) async {
     final resolved = await resolveUrl(seriesUrl);
     if (!kIsWeb && Platform.isLinux) {
-      return _extractWithNodeRuntime(resolved, episodeNumber: episodeNumber, onProgress: onProgress, onEpisode: onEpisode);
+      return _extractWithNodeRuntime(
+        resolved,
+        episodeNumber: episodeNumber,
+        onProgress: onProgress,
+        onEpisode: onEpisode,
+      );
     }
     return _extractWithWebView(resolved, episodeNumber: episodeNumber);
   }
 
   // ---------- Linux : extraction via Playwright (runtime Node) ----------
   // Pas de fichier externe : le script est généré à la volée par l'app.
-  static Future<List<Episode>> _extractWithNodeRuntime(String seriesUrl, {int? episodeNumber, void Function(int done, int total)? onProgress, void Function(Episode)? onEpisode}) async {
+  static Future<List<Episode>> _extractWithNodeRuntime(
+    String seriesUrl, {
+    int? episodeNumber,
+    void Function(int done, int total)? onProgress,
+    void Function(Episode)? onEpisode,
+  }) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_');
     final scriptPath = '${tmp.path}/extract.js';
 
@@ -166,13 +209,31 @@ function extractToken(html) {
   while (j < html.length && !'"&<> '.includes(html[j])) j++;
   return html.slice(i, j);
 }
+function subOf(it) {
+  if (!it) return '';
+  if (typeof it.subtitle_url === 'string' && it.subtitle_url.trim()) return it.subtitle_url.trim();
+  const ms = it.multi_subtitles;
+  if (!ms) return '';
+  const lang = String(it.selected_subtitle_language || '').toLowerCase();
+  if (Array.isArray(ms)) {
+    const pick = (lang ? ms.find(x => String(x.lang || x.language || x.code || x.label || '').toLowerCase() === lang) : null) || ms[0];
+    if (!pick) return '';
+    return typeof pick === 'string' ? pick : (pick.url || pick.src || '');
+  }
+  if (typeof ms === 'object') {
+    const keys = Object.keys(ms);
+    if (lang && typeof ms[it.selected_subtitle_language] === 'string') return ms[it.selected_subtitle_language];
+    for (const k of keys) { if (typeof ms[k] === 'string' && ms[k]) return ms[k]; }
+  }
+  return '';
+}
 async function fetchPlayUrl(context, apiUrl) {
   try {
     const sep = apiUrl.indexOf('?') >= 0 ? '&' : '?';
     const res = await context.request.get(apiUrl + sep + 'app_req=1', { headers: { Accept: 'application/json' }, timeout: 65000 });
     const st = res.status();
     const d = await res.json().catch(() => ({}));
-    if (st === 200 && d && d.play_url) return { url: d.play_url };
+    if (st === 200 && d && d.play_url) return { url: d.play_url, sub: subOf(d) };
     return { error: (d && d.message) || ('HTTP ' + st), status: st, retryAfter: Number(d && d.retry_after_seconds) || 0 };
   } catch (e) { return { error: 'timeout', status: 0, retryAfter: 0 }; }
 }
@@ -205,7 +266,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     const items = parseEmbeddedItems(html);
     if (single) {
       const hit = items.find(x => Number(x.route_episode_number || x.number) === single && (x.play_url || x.direct_play_url));
-      if (hit) { console.log(JSON.stringify([{ ep: single, url: hit.play_url || hit.direct_play_url }])); return; }
+      if (hit) { console.log(JSON.stringify([{ ep: single, url: hit.play_url || hit.direct_play_url, sub: subOf(hit) }])); return; }
       const token = extractToken(html);
       if (!token) { console.error('EPISODE_ERROR token not found'); console.log('[]'); return; }
       await gateUnlock(page);
@@ -217,7 +278,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       let transient = 0;
       while (Date.now() - t0 < 110000) {
         const r = await fetchPlayUrl(context, apiUrl);
-        if (r && r.url) { console.log(JSON.stringify([{ ep: single, url: r.url }])); return; }
+        if (r && r.url) { console.log(JSON.stringify([{ ep: single, url: r.url, sub: r.sub || '' }])); return; }
         lastErr = (r && r.error) || lastErr;
         if (r && r.status === 429) {
           const wait = Math.max(2000, (r.retryAfter || 3) * 1000);
@@ -241,8 +302,8 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       const n = Number(it.route_episode_number || it.number);
       const pu = it.play_url || it.direct_play_url;
       if (n > 0 && pu) {
-        all.push({ ep: n, url: pu });
-        console.log('EPISODE ' + JSON.stringify({ ep: n, url: pu }));
+        all.push({ ep: n, url: pu, sub: subOf(it) });
+        console.log('EPISODE ' + JSON.stringify({ ep: n, url: pu, sub: subOf(it) }));
       }
     }
     if (all.length < items.length || items.length === 0) {
@@ -268,7 +329,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
               try {
                 const res = await fetch(apiUrl, { credentials: 'include', cache: 'no-store', headers: { Accept: 'application/json' } });
                 const d = await res.json();
-                if (d && d.play_url) { try { await window.reportEpisode({ ep, url: d.play_url }); } catch (e) {} }
+                if (d && d.play_url) { try { await window.reportEpisode({ ep, url: d.play_url, sub: (d.subtitle_url || '') }); } catch (e) {} }
               } catch (e) {}
               try { await window.reportProgress(ep, total); } catch (e) {}
               await new Promise(r => setTimeout(r, 200));
@@ -302,60 +363,82 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .listen((line) {
-      if (line.startsWith('EPISODE ')) {
-        final e = jsonDecode(line.substring(8)) as Map<String, dynamic>;
-        onEpisode?.call(Episode(number: (e['ep'] as num).toInt(), url: e['url'] as String));
-      } else if (line.trim().isNotEmpty) {
-        stdoutLines.add(line);
-      }
-    });
+          if (line.startsWith('EPISODE ')) {
+            final e = jsonDecode(line.substring(8)) as Map<String, dynamic>;
+            onEpisode?.call(
+              Episode(
+                number: (e['ep'] as num).toInt(),
+                url: e['url'] as String,
+                subtitleUrl: normalizeSubtitleUrl(e['sub']),
+              ),
+            );
+          } else if (line.trim().isNotEmpty) {
+            stdoutLines.add(line);
+          }
+        });
     final stderrCompleter = Completer<void>();
     final stderrBuffer = StringBuffer();
-    proc.stderr.transform(utf8.decoder).listen(
-      (chunk) {
-        stderrBuffer.write(chunk);
-        for (final line in chunk.split('\n')) {
-          final parts = line.trim().split(RegExp(r'\s+'));
-          if (parts.length >= 3 && parts[0] == 'PROGRESS') {
-            final done = int.tryParse(parts[1]);
-            final total = int.tryParse(parts[2]);
-            if (done != null && total != null) onProgress?.call(done, total);
-          }
+    proc.stderr.transform(utf8.decoder).listen((chunk) {
+      stderrBuffer.write(chunk);
+      for (final line in chunk.split('\n')) {
+        final parts = line.trim().split(RegExp(r'\s+'));
+        if (parts.length >= 3 && parts[0] == 'PROGRESS') {
+          final done = int.tryParse(parts[1]);
+          final total = int.tryParse(parts[2]);
+          if (done != null && total != null) onProgress?.call(done, total);
         }
-      },
-      onDone: () => stderrCompleter.complete(),
-    );
+      }
+    }, onDone: () => stderrCompleter.complete());
     int exitCode;
     try {
-      exitCode = await proc.exitCode.timeout(Duration(seconds: episodeNumber != null ? 135 : 600));
+      exitCode = await proc.exitCode.timeout(
+        Duration(seconds: episodeNumber != null ? 135 : 600),
+      );
     } on TimeoutException {
       proc.kill();
       _runningExtract = null;
-      throw Exception(episodeNumber != null
-          ? 'Épisode $episodeNumber : délai de récupération dépassé'
-          : 'Extraction : délai de récupération dépassé');
+      throw Exception(
+        episodeNumber != null
+            ? 'Épisode $episodeNumber : délai de récupération dépassé'
+            : 'Extraction : délai de récupération dépassé',
+      );
     }
     await stderrCompleter.future;
     await stdoutSub.cancel();
     final stdout = stdoutLines.join('\n');
     _runningExtract = null;
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
     if (exitCode != 0) {
       throw Exception('Extraction échouée: ${stderrBuffer.toString()}');
     }
 
     final decoded = jsonDecode(stdout) as List;
     if (decoded.isEmpty && episodeNumber != null) {
-      final msg = RegExp(r'EPISODE_ERROR (.+)').firstMatch(stderrBuffer.toString())?.group(1);
+      final msg = RegExp(r'EPISODE_ERROR (.+)')
+          .firstMatch(stderrBuffer.toString())
+          ?.group(1);
       if (msg != null) throw Exception('Épisode $episodeNumber : $msg');
     }
     return decoded
-        .map((e) => Episode(number: (e['ep'] as num).toInt(), url: e['url'] as String))
+        .map(
+          (e) => Episode(
+            number: (e['ep'] as num).toInt(),
+            url: e['url'] as String,
+            subtitleUrl: normalizeSubtitleUrl(e['sub']),
+          ),
+        )
         .toList();
   }
 
   static Future<String> _findNode() async {
-    for (final cand in ['node', '/usr/bin/node', '/usr/local/bin/node', '/home/koromerzhin/.nvm/versions/node/v26.15.1/bin/node']) {
+    for (final cand in [
+      'node',
+      '/usr/bin/node',
+      '/usr/local/bin/node',
+      '/home/koromerzhin/.nvm/versions/node/v26.15.1/bin/node',
+    ]) {
       try {
         final r = await Process.run(cand, ['--version']);
         if (r.exitCode == 0) return cand;
@@ -365,7 +448,10 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   }
 
   // ---------- Autres plateformes : WebView ----------
-  static Future<List<Episode>> _extractWithWebView(String seriesUrl, {int? episodeNumber}) async {
+  static Future<List<Episode>> _extractWithWebView(
+    String seriesUrl, {
+    int? episodeNumber,
+  }) async {
     final uri = Uri.parse(seriesUrl);
     final m = RegExp(r'/detail/watch/([^/]+)').firstMatch(uri.path);
     if (m == null) {
@@ -377,7 +463,8 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       return _extractSingleEpisodeWithWebView(slug, lang, episodeNumber);
     }
     final origin = '${uri.scheme}://${uri.host}';
-    final startUrl = '$origin/detail/watch/$slug/1?lang=${Uri.encodeComponent(lang)}';
+    final startUrl =
+        '$origin/detail/watch/$slug/1?lang=${Uri.encodeComponent(lang)}';
 
     final completer = Completer<List<Episode>>();
     HeadlessInAppWebView? headless;
@@ -388,13 +475,15 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
         javaScriptEnabled: true,
         userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       ),
-      shouldInterceptRequest: (controller, request) async => _blockPrefetchResponse(request.url.toString()),
+      shouldInterceptRequest: (controller, request) async =>
+          _blockPrefetchResponse(request.url.toString()),
       onLoadStop: (controller, url) async {
         if (completer.isCompleted) return;
         await Future.delayed(const Duration(seconds: 6));
         if (completer.isCompleted) return;
 
-        final js = r'''
+        final js =
+            r'''
   const html = document.documentElement.outerHTML;
   const origin = location.origin;
   const slugVal = __SLUG__;
@@ -403,10 +492,28 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   const m = html.match(/const episodeItemsRaw\s*=\s*(\[[^\n]*\]);/);
   if (m) { try { items = JSON.parse(m[1]); } catch (e) {} }
   const results = [];
+function subOf(it) {
+  if (!it) return '';
+  if (typeof it.subtitle_url === 'string' && it.subtitle_url.trim()) return it.subtitle_url.trim();
+  const ms = it.multi_subtitles;
+  if (!ms) return '';
+  const lang = String(it.selected_subtitle_language || '').toLowerCase();
+  if (Array.isArray(ms)) {
+    const pick = (lang ? ms.find(x => String(x.lang || x.language || x.code || x.label || '').toLowerCase() === lang) : null) || ms[0];
+    if (!pick) return '';
+    return typeof pick === 'string' ? pick : (pick.url || pick.src || '');
+  }
+  if (typeof ms === 'object') {
+    const keys = Object.keys(ms);
+    if (lang && typeof ms[it.selected_subtitle_language] === 'string') return ms[it.selected_subtitle_language];
+    for (const k of keys) { if (typeof ms[k] === 'string' && ms[k]) return ms[k]; }
+  }
+  return '';
+}
   for (const it of items) {
     const n = Number(it.route_episode_number || it.number);
     const pu = it.play_url || it.direct_play_url;
-    if (n > 0 && pu) results.push({ ep: n, url: pu });
+    if (n > 0 && pu) results.push({ ep: n, url: pu, sub: subOf(it) });
   }
   if (results.length > 0 && results.length >= items.length) {
     return JSON.stringify({ total: items.length, results });
@@ -441,13 +548,15 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       try {
         const r = await fetch(apiUrl, { credentials: 'include', cache: 'no-store', signal: ctrl.signal, headers: { Accept: 'application/json' } });
         const data = await r.json();
-        if (data && data.play_url) { results.push({ ep: ep, url: data.play_url }); break; }
+        if (data && data.play_url) { results.push({ ep: ep, url: data.play_url, sub: subOf(data) }); break; }
       } catch (e) {} finally { clearTimeout(timer); }
       await new Promise(r => setTimeout(r, 500));
     }
   }
   return JSON.stringify({ total: total, results: results });
-'''.replaceAll('__SLUG__', jsonEncode(slug)).replaceAll('__LANG__', jsonEncode(lang));
+'''
+                .replaceAll('__SLUG__', jsonEncode(slug))
+                .replaceAll('__LANG__', jsonEncode(lang));
 
         try {
           final res = await controller.callAsyncJavaScript(functionBody: js);
@@ -458,19 +567,26 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
             return;
           }
           if (decoded is! Map || decoded['results'] is! List) {
-            completer.completeError(Exception('Extraction invalide: res.error=${res?.error}'));
+            completer.completeError(
+              Exception('Extraction invalide: res.error=${res?.error}'),
+            );
             return;
           }
           final list = (decoded['results'] as List).map((e) {
             final m2 = e as Map;
-            return Episode(number: (m2['ep'] as num).toInt(), url: m2['url'] as String);
+            return Episode(
+              number: (m2['ep'] as num).toInt(),
+              url: m2['url'] as String,
+              subtitleUrl: normalizeSubtitleUrl(m2['sub']),
+            );
           }).toList();
           completer.complete(list);
         } catch (e) {
           completer.completeError(e);
         }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
 
     await headless.run();
@@ -481,7 +597,11 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     }
   }
 
-  static Future<List<Episode>> _extractSingleEpisodeWithWebView(String slug, String lang, int episodeNumber) async {
+  static Future<List<Episode>> _extractSingleEpisodeWithWebView(
+    String slug,
+    String lang,
+    int episodeNumber,
+  ) async {
     final origin = 'https://nartodrama.com';
     String lastError = 'vide';
     for (int outer = 0; outer < 1; outer++) {
@@ -489,17 +609,23 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
       final completer = Completer<Map<String, dynamic>>();
       try {
         headless = HeadlessInAppWebView(
-          initialUrlRequest: URLRequest(url: WebUri('$origin/detail/watch/$slug/$episodeNumber?lang=${Uri.encodeComponent(lang)}')),
+          initialUrlRequest: URLRequest(
+            url: WebUri(
+              '$origin/detail/watch/$slug/$episodeNumber?lang=${Uri.encodeComponent(lang)}',
+            ),
+          ),
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
             userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
           ),
-          shouldInterceptRequest: (controller, request) async => _blockPrefetchResponse(request.url.toString()),
+          shouldInterceptRequest: (controller, request) async =>
+              _blockPrefetchResponse(request.url.toString()),
           onLoadStop: (controller, url) async {
             if (completer.isCompleted) return;
             await Future.delayed(const Duration(seconds: 3));
             if (completer.isCompleted) return;
-            final js = r'''
+            final js =
+                r'''
   const html = document.documentElement.outerHTML;
   const origin = location.origin;
   const slugVal = __SLUG__;
@@ -508,8 +634,26 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
   let items = [];
   const m = html.match(/const episodeItemsRaw\s*=\s*(\[[^\n]*\]);/);
   if (m) { try { items = JSON.parse(m[1]); } catch (e) {} }
+function subOf(it) {
+  if (!it) return '';
+  if (typeof it.subtitle_url === 'string' && it.subtitle_url.trim()) return it.subtitle_url.trim();
+  const ms = it.multi_subtitles;
+  if (!ms) return '';
+  const lang = String(it.selected_subtitle_language || '').toLowerCase();
+  if (Array.isArray(ms)) {
+    const pick = (lang ? ms.find(x => String(x.lang || x.language || x.code || x.label || '').toLowerCase() === lang) : null) || ms[0];
+    if (!pick) return '';
+    return typeof pick === 'string' ? pick : (pick.url || pick.src || '');
+  }
+  if (typeof ms === 'object') {
+    const keys = Object.keys(ms);
+    if (lang && typeof ms[it.selected_subtitle_language] === 'string') return ms[it.selected_subtitle_language];
+    for (const k of keys) { if (typeof ms[k] === 'string' && ms[k]) return ms[k]; }
+  }
+  return '';
+}
   const hit = items.find(x => Number(x.route_episode_number || x.number) === epNum && (x.play_url || x.direct_play_url));
-  if (hit) return JSON.stringify({ url: hit.play_url || hit.direct_play_url });
+  if (hit) return JSON.stringify({ url: hit.play_url || hit.direct_play_url, sub: subOf(hit) });
   const tm = html.match(/refreshSourceContextToken\s*=\s*"([^"]+)"/);
   let token = tm ? tm[1] : '';
   if (!token) {
@@ -536,7 +680,7 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     try {
       const r = await fetch(apiUrl, { credentials: 'include', cache: 'no-store', signal: ctrl.signal, headers: { Accept: 'application/json' } });
       const data = await r.json().catch(() => ({}));
-      if (r.status === 200 && data && data.play_url) return JSON.stringify({ url: data.play_url });
+      if (r.status === 200 && data && data.play_url) return JSON.stringify({ url: data.play_url, sub: subOf(data) });
       lastErr = (data && data.message) || ('HTTP ' + r.status);
       if (r.status === 429) {
         const wait = Math.max(2000, (Number(data.retry_after_seconds) || 3) * 1000);
@@ -556,29 +700,49 @@ const single = process.argv[3] ? parseInt(process.argv[3], 10) : null;
     } finally { clearTimeout(timer); }
   }
   return JSON.stringify({ error: lastErr });
-'''.replaceAll('__SLUG__', jsonEncode(slug)).replaceAll('__LANG__', jsonEncode(lang)).replaceAll('__EP__', '$episodeNumber');
+'''
+                    .replaceAll('__SLUG__', jsonEncode(slug))
+                    .replaceAll('__LANG__', jsonEncode(lang))
+                    .replaceAll('__EP__', '$episodeNumber');
             try {
-              final res = await controller.callAsyncJavaScript(functionBody: js);
+              final res = await controller.callAsyncJavaScript(
+                functionBody: js,
+              );
               final raw = res?.value;
               final decoded = raw is String ? jsonDecode(raw) : raw;
-              completer.complete(decoded is Map ? Map<String, dynamic>.from(decoded) : <String, dynamic>{'error': 'reponse invalide'});
+              completer.complete(
+                decoded is Map
+                    ? Map<String, dynamic>.from(decoded)
+                    : <String, dynamic>{'error': 'reponse invalide'},
+              );
             } catch (e) {
               completer.completeError(e);
             }
           },
-          onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+          onReceivedError: (controller, request, error) =>
+              _failMainFrameError(completer, request, error),
         );
         await headless.run();
-        final result = await completer.future.timeout(const Duration(seconds: 115));
+        final result = await completer.future.timeout(
+          const Duration(seconds: 115),
+        );
         final u = result['url'] as String?;
         if (u != null && u.isNotEmpty) {
-          return [Episode(number: episodeNumber, url: u)];
+          return [
+            Episode(
+              number: episodeNumber,
+              url: u,
+              subtitleUrl: normalizeSubtitleUrl(result['sub']),
+            ),
+          ];
         }
         lastError = (result['error'] ?? 'vide').toString();
       } catch (e) {
         lastError = e.toString();
       } finally {
-        try { await headless?.dispose(); } catch (_) {}
+        try {
+          await headless?.dispose();
+        } catch (_) {}
       }
       await Future.delayed(const Duration(seconds: 2));
     }
@@ -723,18 +887,24 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
         ].join(':'),
       },
     );
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
     if (result.exitCode != 0) {
       throw Exception('Catalogue échoué: ${result.stderr}');
     }
     final decoded = jsonDecode(result.stdout as String) as Map<String, dynamic>;
     return CatalogData(
-      stories: (decoded['stories'] as List).map((e) => Story(
-            title: e['title'] as String,
-            imageUrl: e['image'] as String,
-            url: e['url'] as String,
-            description: e['description'] as String?,
-          )).toList(),
+      stories: (decoded['stories'] as List)
+          .map(
+            (e) => Story(
+              title: e['title'] as String,
+              imageUrl: e['image'] as String,
+              url: e['url'] as String,
+              description: e['description'] as String?,
+            ),
+          )
+          .toList(),
       tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
       genres: (decoded['genres'] as List?)?.cast<String>() ?? const [],
       providers: (decoded['providers'] as List?)?.cast<String>() ?? const [],
@@ -744,18 +914,24 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
   }
 
   static Map<String, List<String>> _stringMapList(dynamic raw) => (raw is Map)
-      ? raw.map((k, v) => MapEntry(k as String, (v as List?)?.cast<String>() ?? const <String>[]))
+      ? raw.map(
+          (k, v) => MapEntry(
+            k as String,
+            (v as List?)?.cast<String>() ?? const <String>[],
+          ),
+        )
       : const {};
 
   static Future<CatalogData> _fetchStoriesWithWebView() async {
     final completer = Completer<CatalogData>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/?lang=fr-FR')),
+      initialUrlRequest: URLRequest(
+        url: WebUri('https://nartodrama.com/?lang=fr-FR'),
+      ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
-        userAgent:
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       ),
       onLoadStop: (controller, url) async {
         if (completer.isCompleted) return;
@@ -841,30 +1017,38 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
             return;
           }
           final list = (decoded['stories'] as List)
-              .map((e) => Story(
-                    title: e['title'] as String,
-                    imageUrl: e['image'] as String,
-                    url: e['url'] as String,
-                    description: e['description'] as String?,
-                  ))
+              .map(
+                (e) => Story(
+                  title: e['title'] as String,
+                  imageUrl: e['image'] as String,
+                  url: e['url'] as String,
+                  description: e['description'] as String?,
+                ),
+              )
               .toList();
-          completer.complete(CatalogData(
-            stories: list,
-            tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
-            genres: (decoded['genres'] as List?)?.cast<String>() ?? const [],
-            providers: (decoded['providers'] as List?)?.cast<String>() ?? const [],
-            storyGenres: _stringMapList(decoded['storyGenres']),
-            storyProviders: _stringMapList(decoded['storyProviders']),
-          ));
+          completer.complete(
+            CatalogData(
+              stories: list,
+              tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
+              genres: (decoded['genres'] as List?)?.cast<String>() ?? const [],
+              providers:
+                  (decoded['providers'] as List?)?.cast<String>() ?? const [],
+              storyGenres: _stringMapList(decoded['storyGenres']),
+              storyProviders: _stringMapList(decoded['storyProviders']),
+            ),
+          );
         } catch (e) {
           completer.completeError(e);
         }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try {
-      final stories = await completer.future.timeout(const Duration(minutes: 2));
+      final stories = await completer.future.timeout(
+        const Duration(minutes: 2),
+      );
       return stories;
     } finally {
       await headless.dispose();
@@ -874,30 +1058,49 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
   // ---------- HTTP simple (sans WebView/Playwright) ----------
   // Sur Linux HttpClient fonctionne ; sur Android on passe par HttpURLConnection
   // natif pour éviter l'échec IPv6 (errno 101) de Dart.
-  static Future<String?> httpGet(String url, {bool ajax = false, String? cookie}) async {
+  static Future<String?> httpGet(
+    String url, {
+    bool ajax = false,
+    String? cookie,
+  }) async {
     try {
       if (!kIsWeb && Platform.isLinux) {
         final client = HttpClient();
         client.connectionTimeout = const Duration(seconds: 12);
         try {
-          final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 12));
+          final req = await client
+              .getUrl(Uri.parse(url))
+              .timeout(const Duration(seconds: 12));
           req.headers.set(
             HttpHeaders.userAgentHeader,
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
           );
-          req.headers.set(HttpHeaders.acceptHeader, ajax ? 'application/json' : 'text/html,application/xhtml+xml');
+          req.headers.set(
+            HttpHeaders.acceptHeader,
+            ajax ? 'application/json' : 'text/html,application/xhtml+xml',
+          );
           if (ajax) req.headers.set('X-Requested-With', 'XMLHttpRequest');
-          if (cookie != null && cookie.isNotEmpty) req.headers.set(HttpHeaders.cookieHeader, cookie);
+          if (cookie != null && cookie.isNotEmpty) {
+            req.headers.set(HttpHeaders.cookieHeader, cookie);
+          }
           final res = await req.close().timeout(const Duration(seconds: 20));
-          final bytes = await res.fold<List<int>>([], (a, b) => a..addAll(b)).timeout(const Duration(seconds: 20));
-          if (res.statusCode >= 200 && res.statusCode < 300) return utf8.decode(bytes);
+          final bytes = await res
+              .fold<List<int>>([], (a, b) => a..addAll(b))
+              .timeout(const Duration(seconds: 20));
+          if (res.statusCode >= 200 && res.statusCode < 300) {
+            return utf8.decode(bytes);
+          }
           return null;
         } finally {
           client.close(force: true);
         }
       }
       return await _nativeChannel
-          .invokeMethod<String>('httpGet', {'url': url, 'ajax': ajax, 'cookie': cookie})
+          .invokeMethod<String>('httpGet', {
+            'url': url,
+            'ajax': ajax,
+            'cookie': cookie,
+          })
           .timeout(const Duration(seconds: 25));
     } catch (_) {
       return null;
@@ -968,25 +1171,54 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
 
   static StoryDetail? parseStoryDetailHtml(String html, String url) {
     if (html.length < 50000 || !html.contains('movie-sub')) return null;
-    final titleRaw = RegExp(r'<h1[^>]*class="[^"]*movie-title[^"]*"[^>]*>([\s\S]*?)</h1>').firstMatch(html)?.group(1) ??
-        RegExp(r'<h1[^>]*>([\s\S]*?)</h1>').firstMatch(html)?.group(1) ?? '';
-    final title = _decodeEntities(titleRaw.replaceAll(RegExp(r'<[^>]+>'), '').trim());
+    final titleRaw =
+        RegExp(r'<h1[^>]*class="[^"]*movie-title[^"]*"[^>]*>([\s\S]*?)</h1>')
+            .firstMatch(html)
+            ?.group(1) ??
+        RegExp(r'<h1[^>]*>([\s\S]*?)</h1>').firstMatch(html)?.group(1) ??
+        '';
+    final title = _decodeEntities(
+      titleRaw.replaceAll(RegExp(r'<[^>]+>'), '').trim(),
+    );
     if (title.isEmpty) return null;
-    final img = RegExp(r'<meta[^>]*property="og:image"[^>]*content="([^"]+)"').firstMatch(html)?.group(1) ??
-        RegExp(r'<meta[^>]*content="([^"]+)"[^>]*property="og:image"').firstMatch(html)?.group(1) ?? '';
-    final descRaw = RegExp(r'<div[^>]*class="[^"]*movie-desc[^"]*"[^>]*>([\s\S]*?)</div>').firstMatch(html)?.group(1);
+    final img =
+        RegExp(r'<meta[^>]*property="og:image"[^>]*content="([^"]+)"')
+            .firstMatch(html)
+            ?.group(1) ??
+        RegExp(r'<meta[^>]*content="([^"]+)"[^>]*property="og:image"')
+            .firstMatch(html)
+            ?.group(1) ??
+        '';
+    final descRaw = RegExp(
+      r'<div[^>]*class="[^"]*movie-desc[^"]*"[^>]*>([\s\S]*?)</div>',
+    ).firstMatch(html)?.group(1);
     final desc = descRaw != null
-        ? _decodeEntities(descRaw.replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim())
+        ? _decodeEntities(
+            descRaw
+                .replaceAll(RegExp(r'<[^>]+>'), ' ')
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim(),
+          )
         : null;
     final tags = <String>[];
-    for (final m in RegExp(r'class="[^"]*movie-tag-pill[^"]*"[^>]*>([^<]*)<').allMatches(html)) {
+    for (final m in RegExp(
+      r'class="[^"]*movie-tag-pill[^"]*"[^>]*>([^<]*)<',
+    ).allMatches(html)) {
       final t = _decodeEntities(m.group(1)!.replaceFirst('#', '').trim());
       if (t.isNotEmpty && !tags.contains(t)) tags.add(t);
     }
-    int? count = int.tryParse(RegExp(r'Total DB:\s*(\d+)').firstMatch(html)?.group(1) ?? '');
+    int? count = int.tryParse(
+      RegExp(r'Total DB:\s*(\d+)').firstMatch(html)?.group(1) ?? '',
+    );
     if (count == null) {
-      final sub = RegExp(r'class="[^"]*movie-sub[^"]*"[^>]*>([\s\S]*?)</p>').firstMatch(html)?.group(1) ?? html;
-      count = int.tryParse(RegExp(r'(\d+)\s*Épisodes').firstMatch(sub)?.group(1) ?? '');
+      final sub =
+          RegExp(r'class="[^"]*movie-sub[^"]*"[^>]*>([\s\S]*?)</p>')
+              .firstMatch(html)
+              ?.group(1) ??
+          html;
+      count = int.tryParse(
+        RegExp(r'(\d+)\s*Épisodes').firstMatch(sub)?.group(1) ?? '',
+      );
     }
     return StoryDetail(
       story: Story(
@@ -1003,16 +1235,29 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     );
   }
 
-  static Future<StoryDetail> _enrichStoryDetail(StoryDetail base, String resolvedUrl) async {
-    final slugMatch = RegExp(r'/detail/watch/([^/?]+)').firstMatch(resolvedUrl) ??
+  static Future<StoryDetail> _enrichStoryDetail(
+    StoryDetail base,
+    String resolvedUrl,
+  ) async {
+    final slugMatch =
+        RegExp(r'/detail/watch/([^/?]+)').firstMatch(resolvedUrl) ??
         RegExp(r'/detail/watch/([^/?]+)').firstMatch(base.story.url);
     final slug = slugMatch?.group(1);
     if (slug == null) return base;
 
-    final query = Uri.encodeComponent(base.story.title.isNotEmpty ? base.story.title : slug.replaceAll('-', ' '));
+    final query = Uri.encodeComponent(
+      base.story.title.isNotEmpty
+          ? base.story.title
+          : slug.replaceAll('-', ' '),
+    );
     final results = await Future.wait([
-      httpGet('https://nartodrama.com/e/rs/detail/watch/${Uri.encodeComponent(slug)}/check-new-episodes?lang=fr-FR'),
-      httpGet('https://nartodrama.com/search?q=$query&limit=10&lang=fr-FR', ajax: true),
+      httpGet(
+        'https://nartodrama.com/e/rs/detail/watch/${Uri.encodeComponent(slug)}/check-new-episodes?lang=fr-FR',
+      ),
+      httpGet(
+        'https://nartodrama.com/search?q=$query&limit=10&lang=fr-FR',
+        ajax: true,
+      ),
     ]);
 
     int? count = base.story.episodeCount;
@@ -1020,7 +1265,10 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     if (count == null && countBody != null) {
       try {
         final d = jsonDecode(countBody) as Map<String, dynamic>;
-        final c = (d['current_count'] as num?) ?? (d['api_count'] as num?) ?? (d['new_count'] as num?);
+        final c =
+            (d['current_count'] as num?) ??
+            (d['api_count'] as num?) ??
+            (d['new_count'] as num?);
         if (c != null && c.toInt() > 0) count = c.toInt();
       } catch (_) {}
     }
@@ -1028,7 +1276,9 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     final tagMap = <String, String>{};
     for (final t in base.story.tags) {
       final clean = t.replaceFirst('#', '').trim();
-      if (clean.isNotEmpty) tagMap.putIfAbsent(clean.toLowerCase(), () => clean);
+      if (clean.isNotEmpty) {
+        tagMap.putIfAbsent(clean.toLowerCase(), () => clean);
+      }
     }
     String? extraDesc;
     final searchBody = results[1];
@@ -1043,7 +1293,9 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
           if (um == null || um.group(1) != slug) continue;
           for (final t in (m['tags'] as List?) ?? const []) {
             final clean = '$t'.replaceFirst('#', '').trim();
-            if (clean.isNotEmpty) tagMap.putIfAbsent(clean.toLowerCase(), () => clean);
+            if (clean.isNotEmpty) {
+              tagMap.putIfAbsent(clean.toLowerCase(), () => clean);
+            }
           }
           final desc = (m['description'] as String?)?.trim();
           if (desc != null && desc.isNotEmpty) extraDesc = desc;
@@ -1051,7 +1303,8 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       } catch (_) {}
     }
 
-    final tags = tagMap.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final tags = tagMap.values.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
     // Genres explicites issus de l'index `/genre/` + genres déduits des tags.
     await indexLocalGenres();
     final genreSet = <String>{
@@ -1064,7 +1317,9 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       story: base.story.copyWith(
         tags: tags,
         episodeCount: count,
-        description: (base.story.description != null && base.story.description!.isNotEmpty)
+        description:
+            (base.story.description != null &&
+                base.story.description!.isNotEmpty)
             ? base.story.description
             : extraDesc,
       ),
@@ -1085,7 +1340,9 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
   static Future<int> indexLocalGenres({bool force = false}) async {
     if (_genreIndexRunning != null) return _genreIndexRunning!;
     final last = _lastGenreIndexAt;
-    if (!force && last != null && DateTime.now().difference(last) < const Duration(hours: 6)) {
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < const Duration(hours: 6)) {
       return 0;
     }
     final run = _runGenreIndex().whenComplete(() => _genreIndexRunning = null);
@@ -1095,18 +1352,24 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
 
   static Future<int> _runGenreIndex() async {
     final bySlug = <String, Set<String>>{};
-    final labelByGenreSlug = {for (final e in GenreMapper.slugs.entries) e.value: e.key};
+    final labelByGenreSlug = {
+      for (final e in GenreMapper.slugs.entries) e.value: e.key,
+    };
 
     void handlePage(String body) {
       if (!body.contains('data-watch-url')) return;
-      final artRe = RegExp(r'<article\b[^>]*data-watch-url="([^"]+)"[^>]*>([\s\S]*?)</article>');
+      final artRe = RegExp(
+        r'<article\b[^>]*data-watch-url="([^"]+)"[^>]*>([\s\S]*?)</article>',
+      );
       for (final m in artRe.allMatches(body)) {
         final wm = RegExp(r'/detail/watch/([^/?]+)').firstMatch(m.group(1)!);
         if (wm == null) continue;
         final slug = wm.group(1)!;
         final inner = m.group(2)!;
         final set = bySlug.putIfAbsent(slug, () => <String>{});
-        for (final gm in RegExp(r'href="[^"]*/genre/([a-z0-9\-]+)[^"]*"').allMatches(inner)) {
+        for (final gm in RegExp(
+          r'href="[^"]*/genre/([a-z0-9\-]+)[^"]*"',
+        ).allMatches(inner)) {
           final label = labelByGenreSlug[gm.group(1)];
           if (label != null) set.add(label);
         }
@@ -1117,10 +1380,14 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     final entries = GenreMapper.slugs.entries.toList();
     for (var i = 0; i < entries.length; i += 4) {
       final batch = entries.sublist(i, (i + 4).clamp(0, entries.length));
-      await Future.wait(batch.map((e) async {
-        final html = await httpGetHtml('https://nartodrama.com/genre/${e.value}?lang=fr-FR&page=1');
-        if (html != null) handlePage(html);
-      }));
+      await Future.wait(
+        batch.map((e) async {
+          final html = await httpGetHtml(
+            'https://nartodrama.com/genre/${e.value}?lang=fr-FR&page=1',
+          );
+          if (html != null) handlePage(html);
+        }),
+      );
     }
     _indexedGenresBySlug.addAll(bySlug);
     _lastGenreIndexAt = DateTime.now();
@@ -1133,7 +1400,12 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       final genres = _indexedGenresBySlug[e.key]?.toList();
       if (genres == null || genres.isEmpty) continue;
       genres.sort();
-      await db.linkStoryTaxonomy(e.value, genres: genres, tags: null, replace: false);
+      await db.linkStoryTaxonomy(
+        e.value,
+        genres: genres,
+        tags: null,
+        replace: false,
+      );
       linked++;
     }
     return linked;
@@ -1144,8 +1416,12 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
 
   /// Parse les cartes `<article data-watch-url=".../detail/watch/<slug>" ...>` d'une page.
   static List<CatalogCard> parseCatalogCards(String html) {
-    final labelByGenreSlug = {for (final e in GenreMapper.slugs.entries) e.value: e.key};
-    final artRe = RegExp(r'<article\b([^>]*data-watch-url="([^"]+)"[^>]*)>([\s\S]*?)</article>');
+    final labelByGenreSlug = {
+      for (final e in GenreMapper.slugs.entries) e.value: e.key,
+    };
+    final artRe = RegExp(
+      r'<article\b([^>]*data-watch-url="([^"]+)"[^>]*)>([\s\S]*?)</article>',
+    );
     final out = <CatalogCard>[];
     for (final m in artRe.allMatches(html)) {
       final attrs = m.group(1)!;
@@ -1156,39 +1432,67 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
       final slug = wm.group(1)!;
       final watchUrl = 'https://nartodrama.com/detail/watch/$slug?lang=fr-FR';
 
-      final titleAttr = RegExp(r'data-movie-title="([^"]*)"').firstMatch(attrs)?.group(1);
-      final h3 = RegExp(r'<h3[^>]*>([\s\S]*?)</h3>').firstMatch(inner)?.group(1);
-      final rawTitle = titleAttr ?? (h3 != null ? h3.replaceAll(RegExp(r'<[^>]+>'), '') : slug.replaceAll('-', ' '));
+      final titleAttr = RegExp(r'data-movie-title="([^"]*)"')
+          .firstMatch(attrs)
+          ?.group(1);
+      final h3 = RegExp(r'<h3[^>]*>([\s\S]*?)</h3>')
+          .firstMatch(inner)
+          ?.group(1);
+      final rawTitle =
+          titleAttr ??
+          (h3 != null
+              ? h3.replaceAll(RegExp(r'<[^>]+>'), '')
+              : slug.replaceAll('-', ' '));
       final title = _decodeEntities(rawTitle.trim());
       if (title.isEmpty) continue;
 
-      final imgMatch = RegExp(r'<img[^>]*\bsrc="([^"]+)"').firstMatch(inner)?.group(1) ?? '';
+      final imgMatch =
+          RegExp(r'<img[^>]*\bsrc="([^"]+)"').firstMatch(inner)?.group(1) ?? '';
       var imageUrl = _decodeEntities(imgMatch);
-      if (imageUrl.startsWith('/')) imageUrl = 'https://nartodrama.com$imageUrl';
+      if (imageUrl.startsWith('/')) {
+        imageUrl = 'https://nartodrama.com$imageUrl';
+      }
 
-      final epStr = RegExp(r'episode-badge[^>]*>\s*(?:Ép|Ep)\s*(\d+)', caseSensitive: false).firstMatch(inner)?.group(1);
+      final epStr = RegExp(
+        r'episode-badge[^>]*>\s*(?:Ép|Ep)\s*(\d+)',
+        caseSensitive: false,
+      ).firstMatch(inner)?.group(1);
       final epCount = int.tryParse(epStr ?? '');
 
       final genreSet = <String>{};
-      for (final gm in RegExp(r'href="[^"]*/genre/([a-z0-9\-]+)[^"]*"').allMatches(inner)) {
+      for (final gm in RegExp(
+        r'href="[^"]*/genre/([a-z0-9\-]+)[^"]*"',
+      ).allMatches(inner)) {
         final label = labelByGenreSlug[gm.group(1)];
         if (label != null) genreSet.add(label);
       }
       final tagSet = <String>{};
-      for (final tm in RegExp(r'class="([^"]*\bmovie-tag\b[^"]*)"[^>]*>([^<]*)<').allMatches(inner)) {
+      for (final tm in RegExp(
+        r'class="([^"]*\bmovie-tag\b[^"]*)"[^>]*>([^<]*)<',
+      ).allMatches(inner)) {
         if (tm.group(1)!.contains('movie-genre')) continue;
         final t = _decodeEntities(tm.group(2)!.replaceFirst('#', '').trim());
         if (t.isNotEmpty) tagSet.add(t);
       }
 
-      final genres = genreSet.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
-      final tags = tagSet.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      final genres = genreSet.toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      final tags = tagSet.toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
       _indexedGenresBySlug.putIfAbsent(slug, () => <String>{}).addAll(genres);
-      out.add(CatalogCard(
-        story: Story(title: title, imageUrl: imageUrl, url: watchUrl, episodeCount: epCount, tags: tags),
-        genres: genres,
-        tags: tags,
-      ));
+      out.add(
+        CatalogCard(
+          story: Story(
+            title: title,
+            imageUrl: imageUrl,
+            url: watchUrl,
+            episodeCount: epCount,
+            tags: tags,
+          ),
+          genres: genres,
+          tags: tags,
+        ),
+      );
     }
     return out;
   }
@@ -1197,18 +1501,22 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
   /// par lots au fil de l'eau. Retourne le nombre d'histoires distinctes importées.
   static Future<int> fetchLocalCatalog({
     int pagesPerGenre = 10,
-    void Function(int totalImported, int genresDone, int totalGenres)? onProgress,
+    void Function(int totalImported, int genresDone, int totalGenres)?
+    onProgress,
   }) {
     if (_localCatalogRunning != null) return _localCatalogRunning!;
-    final run = _runLocalCatalog(pagesPerGenre: pagesPerGenre, onProgress: onProgress)
-        .whenComplete(() => _localCatalogRunning = null);
+    final run = _runLocalCatalog(
+      pagesPerGenre: pagesPerGenre,
+      onProgress: onProgress,
+    ).whenComplete(() => _localCatalogRunning = null);
     _localCatalogRunning = run;
     return run;
   }
 
   static Future<int> _runLocalCatalog({
     required int pagesPerGenre,
-    void Function(int totalImported, int genresDone, int totalGenres)? onProgress,
+    void Function(int totalImported, int genresDone, int totalGenres)?
+    onProgress,
   }) async {
     final db = DatabaseService.instance;
     await db.saveTaxonomy('genre', GenreMapper.slugs.keys);
@@ -1223,9 +1531,13 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
 
       for (var i = 0; i < pages.length; i += 4) {
         final batch = pages.sublist(i, (i + 4).clamp(0, pages.length));
-        final results = await Future.wait(batch.map((p) => httpGetHtml(
+        final results = await Future.wait(
+          batch.map(
+            (p) => httpGetHtml(
               'https://nartodrama.com/genre/${entry.value}?lang=fr-FR&page=$p',
-            )));
+            ),
+          ),
+        );
         for (final html in results) {
           if (html == null || !html.contains('data-watch-url')) {
             failedPages++;
@@ -1359,7 +1671,9 @@ const inputUrl = process.argv[2];
         ].join(':'),
       },
     );
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
     if (result.exitCode != 0) {
       throw Exception('Détail échoué: ${result.stderr}');
     }
@@ -1369,7 +1683,9 @@ const inputUrl = process.argv[2];
         title: decoded['title'] as String,
         imageUrl: decoded['image'] as String,
         url: decoded['url'] as String,
-        description: (decoded['description'] as String?)?.isEmpty == true ? null : decoded['description'] as String?,
+        description: (decoded['description'] as String?)?.isEmpty == true
+            ? null
+            : decoded['description'] as String?,
         tags: (decoded['tags'] as List?)?.cast<String>() ?? const [],
         episodeCount: (decoded['episodeCount'] as num?)?.toInt(),
       ),
@@ -1387,8 +1703,7 @@ const inputUrl = process.argv[2];
       initialUrlRequest: URLRequest(url: WebUri(url)),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
-        userAgent:
-            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       ),
       onLoadStop: (controller, u) async {
         if (completer.isCompleted) return;
@@ -1428,25 +1743,30 @@ const inputUrl = process.argv[2];
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
           final m = decoded as Map<String, dynamic>;
-          completer.complete(StoryDetail(
-            story: Story(
-              title: m['title'] as String,
-              imageUrl: m['image'] as String,
-              url: m['url'] as String,
-              description: (m['description'] as String?)?.isEmpty == true ? null : m['description'] as String?,
-              tags: (m['tags'] as List?)?.cast<String>() ?? const [],
-              episodeCount: (m['episodeCount'] as num?)?.toInt(),
+          completer.complete(
+            StoryDetail(
+              story: Story(
+                title: m['title'] as String,
+                imageUrl: m['image'] as String,
+                url: m['url'] as String,
+                description: (m['description'] as String?)?.isEmpty == true
+                    ? null
+                    : m['description'] as String?,
+                tags: (m['tags'] as List?)?.cast<String>() ?? const [],
+                episodeCount: (m['episodeCount'] as num?)?.toInt(),
+              ),
+              tags: (m['allTags'] as List?)?.cast<String>() ?? const [],
+              genres: (m['genres'] as List?)?.cast<String>() ?? const [],
+              providers: (m['providers'] as List?)?.cast<String>() ?? const [],
+              provider: m['provider'] as String?,
             ),
-            tags: (m['allTags'] as List?)?.cast<String>() ?? const [],
-            genres: (m['genres'] as List?)?.cast<String>() ?? const [],
-            providers: (m['providers'] as List?)?.cast<String>() ?? const [],
-            provider: m['provider'] as String?,
-          ));
+          );
         } catch (e) {
           completer.completeError(e);
         }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
     await headless.run();
     try {
@@ -1524,29 +1844,45 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
         ].join(':'),
       },
     );
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
-    if (result.exitCode != 0) throw Exception('Recherche échouée: ${result.stderr}');
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+    if (result.exitCode != 0) {
+      throw Exception('Recherche échouée: ${result.stderr}');
+    }
     final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded.map((e) => Story(
-      title: e['title'] as String,
-      imageUrl: e['image'] as String,
-      url: e['url'] as String,
-      description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-      tags: (e['tags'] as List?)?.cast<String>() ?? const [],
-    )).toList();
+    return decoded
+        .map(
+          (e) => Story(
+            title: e['title'] as String,
+            imageUrl: e['image'] as String,
+            url: e['url'] as String,
+            description: (e['description'] as String?)?.isEmpty == true
+                ? null
+                : e['description'] as String?,
+            tags: (e['tags'] as List?)?.cast<String>() ?? const [],
+          ),
+        )
+        .toList();
   }
 
   static Future<List<Story>> _searchStoriesWithWebView(String query) async {
     const origin = 'https://nartodrama.com';
-    final data = await _fetchJsonWithWebView('$origin/search?q=${Uri.encodeComponent(query)}&limit=50&lang=fr-FR');
-    final items = (data is Map && data['items'] is List) ? data['items'] as List : const [];
+    final data = await _fetchJsonWithWebView(
+      '$origin/search?q=${Uri.encodeComponent(query)}&limit=50&lang=fr-FR',
+    );
+    final items = (data is Map && data['items'] is List)
+        ? data['items'] as List
+        : const [];
     return items.map((e) {
       final u = (e['url'] as String?) ?? '';
       return Story(
         title: (e['title'] as String?) ?? '',
         imageUrl: (e['poster_url'] as String?) ?? '',
         url: u.startsWith('http') ? u : '$origin$u',
-        description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
+        description: (e['description'] as String?)?.isEmpty == true
+            ? null
+            : e['description'] as String?,
         tags: (e['tags'] as List?)?.cast<String>() ?? const [],
       );
     }).toList();
@@ -1607,21 +1943,39 @@ const origin = 'https://nartodrama.com';
 ''';
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath], environment: {
-      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
-    });
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
+    final result = await Process.run(
+      node,
+      [scriptPath],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
     if (result.exitCode != 0) throw Exception('Tags échoué: ${result.stderr}');
     final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded.map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+    return decoded
+        .map(
+          (e) => {'slug': e['slug'] as String, 'label': e['label'] as String},
+        )
+        .toList();
   }
 
   static Future<List<Map<String, String>>> _fetchTagsWithWebView() async {
     final completer = Completer<List<Map<String, String>>>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/tags?lang=fr-FR')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      initialUrlRequest: URLRequest(
+        url: WebUri('https://nartodrama.com/tags?lang=fr-FR'),
+      ),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      ),
       onLoadStop: (controller, url) async {
         if (completer.isCompleted) return;
         await Future.delayed(const Duration(seconds: 6));
@@ -1644,15 +1998,28 @@ const origin = 'https://nartodrama.com';
         try {
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
-          final list = (decoded as List).map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+          final list = (decoded as List)
+              .map(
+                (e) => {
+                  'slug': e['slug'] as String,
+                  'label': e['label'] as String,
+                },
+              )
+              .toList();
           completer.complete(list);
-        } catch (e) { completer.completeError(e); }
+        } catch (e) {
+          completer.completeError(e);
+        }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
     await headless.run();
-    try { return await completer.future.timeout(const Duration(minutes: 2)); }
-    finally { await headless.dispose(); }
+    try {
+      return await completer.future.timeout(const Duration(minutes: 2));
+    } finally {
+      await headless.dispose();
+    }
   }
 
   // ---------- Genres ----------
@@ -1710,21 +2077,41 @@ const origin = 'https://nartodrama.com';
 ''';
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath], environment: {
-      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
-    });
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
-    if (result.exitCode != 0) throw Exception('Genres échoué: ${result.stderr}');
+    final result = await Process.run(
+      node,
+      [scriptPath],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+    if (result.exitCode != 0) {
+      throw Exception('Genres échoué: ${result.stderr}');
+    }
     final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded.map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+    return decoded
+        .map(
+          (e) => {'slug': e['slug'] as String, 'label': e['label'] as String},
+        )
+        .toList();
   }
 
   static Future<List<Map<String, String>>> _fetchGenresWithWebView() async {
     final completer = Completer<List<Map<String, String>>>();
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri('https://nartodrama.com/genres?lang=fr-FR')),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      initialUrlRequest: URLRequest(
+        url: WebUri('https://nartodrama.com/genres?lang=fr-FR'),
+      ),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      ),
       onLoadStop: (controller, url) async {
         if (completer.isCompleted) return;
         await Future.delayed(const Duration(seconds: 6));
@@ -1747,15 +2134,28 @@ const origin = 'https://nartodrama.com';
         try {
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
-          final list = (decoded as List).map((e) => {'slug': e['slug'] as String, 'label': e['label'] as String}).toList();
+          final list = (decoded as List)
+              .map(
+                (e) => {
+                  'slug': e['slug'] as String,
+                  'label': e['label'] as String,
+                },
+              )
+              .toList();
           completer.complete(list);
-        } catch (e) { completer.completeError(e); }
+        } catch (e) {
+          completer.completeError(e);
+        }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
     await headless.run();
-    try { return await completer.future.timeout(const Duration(minutes: 2)); }
-    finally { await headless.dispose(); }
+    try {
+      return await completer.future.timeout(const Duration(minutes: 2));
+    } finally {
+      await headless.dispose();
+    }
   }
 
   // ---------- Browse by tag / genre ----------
@@ -1825,19 +2225,34 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
 ''';
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath, url], environment: {
-      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
-    });
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
-    if (result.exitCode != 0) throw Exception('Listing échoué: ${result.stderr}');
+    final result = await Process.run(
+      node,
+      [scriptPath, url],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+    if (result.exitCode != 0) {
+      throw Exception('Listing échoué: ${result.stderr}');
+    }
     final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded.map((e) => Story(
-      title: e['title'] as String,
-      imageUrl: e['image'] as String,
-      url: e['url'] as String,
-      description: null,
-      tags: const [],
-    )).toList();
+    return decoded
+        .map(
+          (e) => Story(
+            title: e['title'] as String,
+            imageUrl: e['image'] as String,
+            url: e['url'] as String,
+            description: null,
+            tags: const [],
+          ),
+        )
+        .toList();
   }
 
   static Future<List<Story>> _fetchListingWithWebView(String rawUrl) async {
@@ -1846,7 +2261,10 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
     HeadlessInAppWebView? headless;
     headless = HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri(url)),
-      initialSettings: InAppWebViewSettings(javaScriptEnabled: true, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      ),
       onLoadStop: (controller, u) async {
         if (completer.isCompleted) return;
         await Future.delayed(const Duration(seconds: 6));
@@ -1872,19 +2290,29 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
         try {
           final raw = await controller.evaluateJavascript(source: js);
           final decoded = raw is String ? jsonDecode(raw) : raw;
-          final list = (decoded as List).map((e) => Story(
-            title: e['title'] as String,
-            imageUrl: e['image'] as String,
-            url: e['url'] as String,
-          )).toList();
+          final list = (decoded as List)
+              .map(
+                (e) => Story(
+                  title: e['title'] as String,
+                  imageUrl: e['image'] as String,
+                  url: e['url'] as String,
+                ),
+              )
+              .toList();
           completer.complete(list);
-        } catch (e) { completer.completeError(e); }
+        } catch (e) {
+          completer.completeError(e);
+        }
       },
-      onReceivedError: (controller, request, error) => _failMainFrameError(completer, request, error),
+      onReceivedError: (controller, request, error) =>
+          _failMainFrameError(completer, request, error),
     );
     await headless.run();
-    try { return await completer.future.timeout(const Duration(minutes: 2)); }
-    finally { await headless.dispose(); }
+    try {
+      return await completer.future.timeout(const Duration(minutes: 2));
+    } finally {
+      await headless.dispose();
+    }
   }
 
   // ---------- Providers ----------
@@ -1934,27 +2362,66 @@ const origin = 'https://nartodrama.com';
 ''';
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath], environment: {
-      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
-    });
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
-    if (result.exitCode != 0) throw Exception('Fournisseurs échoué: ${result.stderr}');
+    final result = await Process.run(
+      node,
+      [scriptPath],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+    if (result.exitCode != 0) {
+      throw Exception('Fournisseurs échoué: ${result.stderr}');
+    }
     final decoded = jsonDecode(result.stdout as String) as List;
-    return decoded.map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
+    return decoded
+        .map((e) => {'key': e['key'] as String, 'label': e['label'] as String})
+        .toList();
   }
 
   static Future<List<Map<String, String>>> _fetchProvidersWithWebView() async {
-    final data = await _fetchJsonWithWebView('https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel');
-    final providers = (data is Map && data['providers'] is List) ? data['providers'] as List : const [];
-    return providers.map((e) => {'key': e['key'] as String, 'label': e['label'] as String}).toList();
+    final data = await _fetchJsonWithWebView(
+      'https://nartodrama.com/home/providers/sections?lang=fr-FR&tab-provider=anyreel',
+    );
+    final providers = (data is Map && data['providers'] is List)
+        ? data['providers'] as List
+        : const [];
+    return providers
+        .map((e) => {'key': e['key'] as String, 'label': e['label'] as String})
+        .toList();
   }
 
-  static Future<List<({String key, String label, List<Story> items})>> fetchProviderSections(String provider, {String? onlyTab, int page = 1}) async {
-    if (!kIsWeb && Platform.isLinux) return _fetchProviderSectionsWithNode(provider, onlyTab: onlyTab, page: page);
-    return _fetchProviderSectionsWithWebView(provider, onlyTab: onlyTab, page: page);
+  static Future<List<({String key, String label, List<Story> items})>>
+  fetchProviderSections(
+    String provider, {
+    String? onlyTab,
+    int page = 1,
+  }) async {
+    if (!kIsWeb && Platform.isLinux) {
+      return _fetchProviderSectionsWithNode(
+        provider,
+        onlyTab: onlyTab,
+        page: page,
+      );
+    }
+    return _fetchProviderSectionsWithWebView(
+      provider,
+      onlyTab: onlyTab,
+      page: page,
+    );
   }
 
-  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithNode(String provider, {String? onlyTab, int page = 1}) async {
+  static Future<List<({String key, String label, List<Story> items})>>
+  _fetchProviderSectionsWithNode(
+    String provider, {
+    String? onlyTab,
+    int page = 1,
+  }) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_psections_');
     final scriptPath = '${tmp.path}/psections.js';
     final script = r'''
@@ -2012,45 +2479,88 @@ function abs(u) { if (!u) return ''; if (u.startsWith('http')) return u; if (u.s
 ''';
     await File(scriptPath).writeAsString(script);
     final node = await _findNode();
-    final result = await Process.run(node, [scriptPath, provider, onlyTab ?? '', '$page'], environment: {
-      'NODE_PATH': ['/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules', '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules'].join(':'),
-    });
-    try { tmp.deleteSync(recursive: true); } catch (_) {}
-    if (result.exitCode != 0) throw Exception('Sections échouées: ${result.stderr}');
+    final result = await Process.run(
+      node,
+      [scriptPath, provider, onlyTab ?? '', '$page'],
+      environment: {
+        'NODE_PATH': [
+          '/home/koromerzhin/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules',
+          '/home/koromerzhin/dvp/koromerzhin/retroverse/node_modules',
+        ].join(':'),
+      },
+    );
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+    if (result.exitCode != 0) {
+      throw Exception('Sections échouées: ${result.stderr}');
+    }
     final decoded = jsonDecode(result.stdout as String) as List;
-    final out = decoded.map((s) => (
-      key: s['key'] as String,
-      label: s['label'] as String,
-      items: (s['items'] as List).map((e) => Story(
-        title: e['title'] as String,
-        imageUrl: e['image'] as String,
-        url: e['url'] as String,
-        description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-        tags: (e['tags'] as List?)?.cast<String>() ?? const [],
-      )).toList(),
-    )).where((s) => s.items.isNotEmpty).toList();
+    final out = decoded
+        .map(
+          (s) => (
+            key: s['key'] as String,
+            label: s['label'] as String,
+            items: (s['items'] as List)
+                .map(
+                  (e) => Story(
+                    title: e['title'] as String,
+                    imageUrl: e['image'] as String,
+                    url: e['url'] as String,
+                    description: (e['description'] as String?)?.isEmpty == true
+                        ? null
+                        : e['description'] as String?,
+                    tags: (e['tags'] as List?)?.cast<String>() ?? const [],
+                  ),
+                )
+                .toList(),
+          ),
+        )
+        .where((s) => s.items.isNotEmpty)
+        .toList();
     return out;
   }
 
-  static Future<List<({String key, String label, List<Story> items})>> _fetchProviderSectionsWithWebView(String provider, {String? onlyTab, int page = 1}) async {
+  static Future<List<({String key, String label, List<Story> items})>>
+  _fetchProviderSectionsWithWebView(
+    String provider, {
+    String? onlyTab,
+    int page = 1,
+  }) async {
     const origin = 'https://nartodrama.com';
-    var url = '$origin/home/providers/sections?provider=${Uri.encodeComponent(provider)}&lang=fr-FR&target_lang=fr-FR';
+    var url =
+        '$origin/home/providers/sections?provider=${Uri.encodeComponent(provider)}&lang=fr-FR&target_lang=fr-FR';
     if (onlyTab != null && onlyTab.isNotEmpty) {
-      url += '&only_tab=${Uri.encodeComponent(onlyTab)}&tab_pages%5B${Uri.encodeComponent(onlyTab)}%5D=$page';
+      url +=
+          '&only_tab=${Uri.encodeComponent(onlyTab)}&tab_pages%5B${Uri.encodeComponent(onlyTab)}%5D=$page';
     }
     final data = await _fetchJsonWithWebView(url);
-    final sections = (data is Map && data['sections'] is List) ? data['sections'] as List : const [];
-    String abs(String? u) => u == null || u.isEmpty ? '' : (u.startsWith('http') ? u : '$origin$u');
-    return sections.map((s) => (
-      key: (s['tab_key'] as String?) ?? '',
-      label: (s['tab_label'] as String?) ?? '',
-      items: ((s['items'] as List?) ?? const []).map((e) => Story(
-        title: (e['title'] as String?) ?? '',
-        imageUrl: abs(e['poster_url'] as String?),
-        url: abs(e['watch_url'] as String?),
-        description: (e['description'] as String?)?.isEmpty == true ? null : e['description'] as String?,
-        tags: (e['tag_names'] as List?)?.cast<String>() ?? const [],
-      )).toList(),
-    )).where((s) => s.items.isNotEmpty).toList();
+    final sections = (data is Map && data['sections'] is List)
+        ? data['sections'] as List
+        : const [];
+    String abs(String? u) =>
+        u == null || u.isEmpty ? '' : (u.startsWith('http') ? u : '$origin$u');
+    return sections
+        .map(
+          (s) => (
+            key: (s['tab_key'] as String?) ?? '',
+            label: (s['tab_label'] as String?) ?? '',
+            items: ((s['items'] as List?) ?? const [])
+                .map(
+                  (e) => Story(
+                    title: (e['title'] as String?) ?? '',
+                    imageUrl: abs(e['poster_url'] as String?),
+                    url: abs(e['watch_url'] as String?),
+                    description: (e['description'] as String?)?.isEmpty == true
+                        ? null
+                        : e['description'] as String?,
+                    tags: (e['tag_names'] as List?)?.cast<String>() ?? const [],
+                  ),
+                )
+                .toList(),
+          ),
+        )
+        .where((s) => s.items.isNotEmpty)
+        .toList();
   }
 }
