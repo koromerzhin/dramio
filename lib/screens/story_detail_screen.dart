@@ -55,10 +55,24 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     _loadProgress();
     _loadCachedEpisodes();
     _maybeLoadDetail();
+    _indexGenresInBackground();
+  }
+
+  Future<void> _indexGenresInBackground() async {
+    final count = await NartodramaService.indexLocalGenres();
+    if (!mounted) return;
+    if (count > 0 && _story.episodeCount == null) {
+      final fresh = await DatabaseService.instance.getStory(_story.url);
+      if (fresh?.episodeCount != null && mounted) {
+        setState(() => _story = _story.copyWith(episodeCount: fresh!.episodeCount));
+      }
+    }
+    _loadTaxonomy();
   }
 
   Future<void> _maybeLoadDetail() async {
-    if (_story.description != null &&
+    if (_story.episodeCount != null &&
+        _story.description != null &&
         await DatabaseService.instance.isDetailLoaded(_story.url)) {
       return;
     }
@@ -137,19 +151,22 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
 
   Future<void> _applyDetail(StoryDetail detail, {bool force = false}) async {
     final s = detail.story;
+    final tagSet = <String>{..._story.tags, ...s.tags};
     final merged = _story.copyWith(
+      // Toujours conserver l'URL d'origine (clé primaire en base et liens épisodes).
+      url: _story.url,
       // '' = fetched but empty, avoids refetching stories with no description.
       description: force
-          ? (s.description ?? '')
-          : (_story.description ?? (s.description ?? '')),
-      tags: force ? s.tags : (_story.tags.isNotEmpty ? _story.tags : s.tags),
+          ? (s.description ?? _story.description ?? '')
+          : (_story.description != null && _story.description!.isNotEmpty
+              ? _story.description
+              : (s.description ?? _story.description ?? '')),
+      tags: tagSet.toList(),
       episodeCount: s.episodeCount ?? _story.episodeCount,
-      imageUrl: (force && s.imageUrl.isNotEmpty)
+      imageUrl: (s.imageUrl.isNotEmpty && (_story.imageUrl.isEmpty || force))
           ? s.imageUrl
-          : (_story.imageUrl.isNotEmpty ? _story.imageUrl : s.imageUrl),
-      title: (force && s.title.isNotEmpty)
-          ? s.title
-          : (_story.title.isNotEmpty ? _story.title : s.title),
+          : _story.imageUrl,
+      title: (s.title.isNotEmpty && (_story.title.isEmpty || force)) ? s.title : _story.title,
     );
     await DatabaseService.instance.saveTaxonomy('tag', detail.tags);
     await DatabaseService.instance.saveTaxonomy('genre', detail.genres);
@@ -157,8 +174,10 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     await DatabaseService.instance.upsertStory(null, merged);
     await DatabaseService.instance.linkStoryTaxonomy(
       merged.url,
-      tags: merged.tags,
+      tags: merged.tags.isEmpty ? null : merged.tags,
+      genres: detail.storyGenres.isEmpty ? null : detail.storyGenres,
       provider: detail.provider,
+      replace: false,
     );
     await DatabaseService.instance.markDetailLoaded(merged.url);
     if (!mounted) {
@@ -472,6 +491,18 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
               ),
               const SizedBox(height: 16),
               Text(_story.title, style: Theme.of(context).textTheme.titleLarge),
+              if (!_loadingDetail &&
+                  (_taxonomy['tag']?.isEmpty ?? true) &&
+                  (_taxonomy['genre']?.isEmpty ?? true))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Tags et genres non renseignés sur le site',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context).colorScheme.outline,
+                        ),
+                  ),
+                ),
               for (final entry in {
                 'tag': 'Tags',
                 'genre': 'Genres',

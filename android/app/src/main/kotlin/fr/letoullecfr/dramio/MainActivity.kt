@@ -119,6 +119,36 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                "httpGet" -> {
+                    val target = call.argument<String>("url") ?: ""
+                    val ajax = call.argument<Boolean>("ajax") ?: false
+                    val cookie = call.argument<String>("cookie") ?: ""
+                    thread {
+                        var conn: java.net.HttpURLConnection? = null
+                        var body: String? = null
+                        try {
+                            val connection = java.net.URL(target).openConnection() as java.net.HttpURLConnection
+                            conn = connection
+                            connection.instanceFollowRedirects = true
+                            connection.connectTimeout = 15000
+                            connection.readTimeout = 20000
+                            connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+                            connection.setRequestProperty("Accept", if (ajax) "application/json" else "text/html,application/xhtml+xml")
+                            if (ajax) connection.setRequestProperty("X-Requested-With", "XMLHttpRequest")
+                            if (cookie.isNotEmpty()) connection.setRequestProperty("Cookie", cookie)
+                            if (connection.responseCode in 200..299) {
+                                body = connection.inputStream.bufferedReader(Charsets.UTF_8).readText()
+                            } else {
+                                connection.errorStream?.close()
+                            }
+                        } catch (_: Exception) {
+                            body = null
+                        } finally {
+                            try { conn?.disconnect() } catch (_: Exception) {}
+                        }
+                        Handler(Looper.getMainLooper()).post { result.success(body) }
+                    }
+                }
                 "resolveUrl" -> {
                     val target = call.argument<String>("url") ?: ""
                     thread {

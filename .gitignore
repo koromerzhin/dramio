@@ -49,3 +49,5 @@ app.*.map.json
 
 # Node (release-it)
 /node_modules/
+
+android/.kotlin/

@@ -10,6 +10,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../models/episode.dart';
 import '../models/story.dart';
+import 'genre_mapper.dart';
 
 class DatabaseService {
   DatabaseService._();
@@ -250,23 +251,37 @@ class DatabaseService {
   // --- Stories ---
   Future<void> upsertStory(Database? dbParam, Story story, {bool isFavorite = false}) async {
     final database = dbParam ?? await db;
-    final rows = await database.query('stories', columns: ['is_favorite', 'detail_loaded', 'has_new_episode'], where: 'url = ?', whereArgs: [story.url], limit: 1);
-    final previousFavorite = rows.isNotEmpty && (rows.first['is_favorite'] as int? ?? 0) == 1;
-    final previousDetail = rows.isNotEmpty && (rows.first['detail_loaded'] as int? ?? 0) == 1;
-    final previousNewEp = rows.isNotEmpty && (rows.first['has_new_episode'] as int? ?? 0) == 1;
+    final rows = await database.query('stories', where: 'url = ?', whereArgs: [story.url], limit: 1);
+    final old = rows.isNotEmpty ? rows.first : null;
+    final previousFavorite = (old?['is_favorite'] as int? ?? 0) == 1;
+    final previousDetail = (old?['detail_loaded'] as int? ?? 0) == 1;
+    final previousNewEp = (old?['has_new_episode'] as int? ?? 0) == 1;
+
+    // Ne jamais effacer des données déjà connues avec des valeurs vides (ex: refresh catalogue).
+    final oldTags = (old?['tags'] == null) ? const <String>[] : (jsonDecode(old!['tags'] as String) as List).cast<String>();
+    final effectiveTags = story.tags.isNotEmpty ? story.tags : oldTags;
+    final oldDesc = old?['description'] as String?;
+    final effectiveDesc = (story.description != null && story.description!.isNotEmpty)
+        ? story.description
+        : (oldDesc ?? story.description);
+    final oldTitle = old?['title'] as String?;
+    final oldImage = old?['image_url'] as String?;
+
     await database.insert('stories', {
       'url': story.url,
-      'title': story.title,
-      'image_url': story.imageUrl,
-      'description': story.description,
-      'tags': jsonEncode(story.tags),
-      'episode_count': story.episodeCount,
+      'title': story.title.isNotEmpty ? story.title : (oldTitle ?? story.title),
+      'image_url': story.imageUrl.isNotEmpty ? story.imageUrl : (oldImage ?? ''),
+      'description': effectiveDesc,
+      'tags': jsonEncode(effectiveTags),
+      'episode_count': story.episodeCount ?? (old?['episode_count'] as int?),
       'is_favorite': (isFavorite || story.isFavorite || previousFavorite) ? 1 : 0,
       'detail_loaded': previousDetail ? 1 : 0,
       'has_new_episode': (story.hasNewEpisode || previousNewEp) ? 1 : 0,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-    await _linkTaxonomy(database, story.url, tags: story.tags);
+    if (effectiveTags.isNotEmpty) {
+      await _linkTaxonomy(database, story.url, tags: effectiveTags, replace: false);
+    }
   }
 
   // --- Tags, genres, fournisseurs ---
@@ -315,9 +330,9 @@ class DatabaseService {
     }
   }
 
-  Future<void> linkStoryTaxonomy(String storyUrl, {Iterable<String>? tags, Iterable<String>? genres, Iterable<String>? providers, String? provider}) async {
+  Future<void> linkStoryTaxonomy(String storyUrl, {Iterable<String>? tags, Iterable<String>? genres, Iterable<String>? providers, String? provider, bool replace = true}) async {
     final database = await db;
-    await _linkTaxonomy(database, storyUrl, tags: tags, genres: genres, providers: providers, provider: provider);
+    await _linkTaxonomy(database, storyUrl, tags: tags, genres: genres, providers: providers, provider: provider, replace: replace);
   }
 
   Future<void> _linkTaxonomy(
@@ -327,6 +342,7 @@ class DatabaseService {
     Iterable<String>? genres,
     Iterable<String>? providers,
     String? provider,
+    bool replace = true,
   }) async {
     await _ensureStory(database, storyUrl);
     final tagList = tags == null ? null : _cleanNames(tags);
@@ -334,9 +350,12 @@ class DatabaseService {
     var providerList = providers == null ? null : _cleanNames(providers);
 
     // Les tags d'une histoire correspondent souvent à un genre du site : on les lie.
-    if (tagList != null && genreList == null) {
-      final known = (await _namesOf(database, 'genre')).map((g) => g.toLowerCase()).toSet();
-      genreList = tagList.where((t) => known.contains(t.toLowerCase())).toList();
+    if (genreList == null || genreList.isEmpty) {
+      final inferred = tagList != null ? GenreMapper.inferFromTags(tagList) : <String>[];
+      final known = (await _namesOf(database, 'genre')).map((g) => GenreMapper.normalize(g)).toSet();
+      final extra = tagList?.where((t) => known.contains(GenreMapper.normalize(t))) ?? const <String>[];
+      final combined = {...inferred, ...extra}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      if (genreList == null || combined.isNotEmpty) genreList = combined;
     }
     if (provider != null && provider.isNotEmpty) {
       final known = await _namesOf(database, 'provider');
@@ -349,7 +368,9 @@ class DatabaseService {
 
     for (final entry in {'tag': tagList, 'genre': genreList, 'provider': providerList}.entries) {
       if (entry.value == null) continue;
-      await database.delete('story_taxonomy', where: 'story_url = ? AND kind = ?', whereArgs: [storyUrl, entry.key]);
+      if (replace && entry.value!.isNotEmpty) {
+        await database.delete('story_taxonomy', where: 'story_url = ? AND kind = ?', whereArgs: [storyUrl, entry.key]);
+      }
       for (final name in entry.value!) {
         await database.insert('taxonomy', {'kind': entry.key, 'name': name}, conflictAlgorithm: ConflictAlgorithm.ignore);
         await database.insert('story_taxonomy', {
@@ -359,6 +380,19 @@ class DatabaseService {
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
     }
+  }
+
+  /// Retourne une correspondance slug (`/detail/watch/<slug>`) -> URL existante en base.
+  Future<Map<String, String>> getStoryUrlsBySlug() async {
+    final database = await db;
+    final rows = await database.query('stories', columns: ['url']);
+    final out = <String, String>{};
+    for (final r in rows) {
+      final url = r['url'] as String;
+      final m = RegExp(r'/detail/watch/([^/?]+)').firstMatch(url);
+      if (m != null) out.putIfAbsent(m.group(1)!, () => url);
+    }
+    return out;
   }
 
   Future<bool> _isFavorite(Database db, String url) async {

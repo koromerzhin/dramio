@@ -25,6 +25,7 @@ class StoryDetail {
     this.genres = const [],
     this.providers = const [],
     this.provider,
+    this.storyGenres = const [],
   });
 
   final Story story;
@@ -32,4 +33,7 @@ class StoryDetail {
   final List<String> genres;
   final List<String> providers;
   final String? provider;
+
+  /// Genres propres à cette histoire (contrairement à [genres] qui liste le site).
+  final List<String> storyGenres;
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,8 @@ import '../models/catalog.dart';
 import '../models/episode.dart';
 import '../models/story.dart';
 import 'app_settings.dart';
+import 'database_service.dart';
+import 'genre_mapper.dart';
 
 class NartodramaService {
   static void _failMainFrameError<T>(Completer<T> completer, WebResourceRequest request, WebResourceError error) {
@@ -868,14 +871,281 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     }
   }
 
-  // ---------- Détail d'une histoire (description + tags) ----------
+  // ---------- HTTP simple (sans WebView/Playwright) ----------
+  // Sur Linux HttpClient fonctionne ; sur Android on passe par HttpURLConnection
+  // natif pour éviter l'échec IPv6 (errno 101) de Dart.
+  static Future<String?> httpGet(String url, {bool ajax = false, String? cookie}) async {
+    try {
+      if (!kIsWeb && Platform.isLinux) {
+        final client = HttpClient();
+        client.connectionTimeout = const Duration(seconds: 12);
+        try {
+          final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 12));
+          req.headers.set(
+            HttpHeaders.userAgentHeader,
+            'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          );
+          req.headers.set(HttpHeaders.acceptHeader, ajax ? 'application/json' : 'text/html,application/xhtml+xml');
+          if (ajax) req.headers.set('X-Requested-With', 'XMLHttpRequest');
+          if (cookie != null && cookie.isNotEmpty) req.headers.set(HttpHeaders.cookieHeader, cookie);
+          final res = await req.close().timeout(const Duration(seconds: 20));
+          final bytes = await res.fold<List<int>>([], (a, b) => a..addAll(b)).timeout(const Duration(seconds: 20));
+          if (res.statusCode >= 200 && res.statusCode < 300) return utf8.decode(bytes);
+          return null;
+        } finally {
+          client.close(force: true);
+        }
+      }
+      return await _nativeChannel
+          .invokeMethod<String>('httpGet', {'url': url, 'ajax': ajax, 'cookie': cookie})
+          .timeout(const Duration(seconds: 25));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Cookie anti-bot `nd_ck` posé normalement par un petit script JS du site.
+  static String? _ndCkCookie;
+
+  static String _toBase36(int n) {
+    const chars = '0123456789abcdefghijklmnopqrstuvwxyz';
+    if (n == 0) return '0';
+    final buf = StringBuffer();
+    var v = n;
+    while (v > 0) {
+      buf.write(chars[v % 36]);
+      v ~/= 36;
+    }
+    return buf.toString().split('').reversed.join();
+  }
+
+  /// GET HTML avec gestion du cookie JS `nd_ck` (évite l'écran « Checking your browser »).
+  static Future<String?> httpGetHtml(String url) async {
+    String? last;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final body = await httpGet(url, cookie: _ndCkCookie);
+      if (body != null) last = body;
+      if (body != null &&
+          body.length < 10000 &&
+          body.contains('document.cookie="nd_ck="')) {
+        final rand = math.Random();
+        final suffix = List.generate(8, (_) {
+          const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+          return alphabet[rand.nextInt(alphabet.length)];
+        }).join();
+        _ndCkCookie =
+            'nd_ck=${_toBase36(DateTime.now().millisecondsSinceEpoch)}$suffix';
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        continue;
+      }
+      if (body != null && body.contains('Checking your browser')) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        continue;
+      }
+      if (body != null && body.isNotEmpty) return body;
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+    }
+    return last;
+  }
+
+  // ---------- Détail d'une histoire (description + tags + genres + nb épisodes) ----------
   static Future<StoryDetail> fetchStoryDetail(String url) async {
     final resolved = withDefaultLang(await resolveUrl(withDefaultLang(url)));
-    if (!kIsWeb && Platform.isLinux) {
-      return _fetchStoryDetailWithNode(resolved);
+    StoryDetail? base;
+    final html = await httpGetHtml(resolved);
+    if (html != null) base = parseStoryDetailHtml(html, resolved);
+    if (base == null) {
+      try {
+        base = !kIsWeb && Platform.isLinux
+            ? await _fetchStoryDetailWithNode(resolved)
+            : await _fetchStoryDetailWithWebView(resolved);
+      } catch (e) {
+        rethrow;
+      }
     }
-    return _fetchStoryDetailWithWebView(resolved);
+    return _enrichStoryDetail(base, resolved);
   }
+
+  static StoryDetail? parseStoryDetailHtml(String html, String url) {
+    if (html.length < 50000 || !html.contains('movie-sub')) return null;
+    final titleRaw = RegExp(r'<h1[^>]*class="[^"]*movie-title[^"]*"[^>]*>([\s\S]*?)</h1>').firstMatch(html)?.group(1) ??
+        RegExp(r'<h1[^>]*>([\s\S]*?)</h1>').firstMatch(html)?.group(1) ?? '';
+    final title = _decodeEntities(titleRaw.replaceAll(RegExp(r'<[^>]+>'), '').trim());
+    if (title.isEmpty) return null;
+    final img = RegExp(r'<meta[^>]*property="og:image"[^>]*content="([^"]+)"').firstMatch(html)?.group(1) ??
+        RegExp(r'<meta[^>]*content="([^"]+)"[^>]*property="og:image"').firstMatch(html)?.group(1) ?? '';
+    final descRaw = RegExp(r'<div[^>]*class="[^"]*movie-desc[^"]*"[^>]*>([\s\S]*?)</div>').firstMatch(html)?.group(1);
+    final desc = descRaw != null
+        ? _decodeEntities(descRaw.replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim())
+        : null;
+    final tags = <String>[];
+    for (final m in RegExp(r'class="[^"]*movie-tag-pill[^"]*"[^>]*>([^<]*)<').allMatches(html)) {
+      final t = _decodeEntities(m.group(1)!.replaceFirst('#', '').trim());
+      if (t.isNotEmpty && !tags.contains(t)) tags.add(t);
+    }
+    int? count = int.tryParse(RegExp(r'Total DB:\s*(\d+)').firstMatch(html)?.group(1) ?? '');
+    if (count == null) {
+      final sub = RegExp(r'class="[^"]*movie-sub[^"]*"[^>]*>([\s\S]*?)</p>').firstMatch(html)?.group(1) ?? html;
+      count = int.tryParse(RegExp(r'(\d+)\s*Épisodes').firstMatch(sub)?.group(1) ?? '');
+    }
+    return StoryDetail(
+      story: Story(
+        title: title,
+        imageUrl: _decodeEntities(img),
+        url: url,
+        description: (desc != null && desc.isNotEmpty) ? desc : null,
+        tags: tags,
+        episodeCount: count,
+      ),
+      tags: const [],
+      genres: GenreMapper.slugs.keys.toList(),
+      providers: const [],
+    );
+  }
+
+  static Future<StoryDetail> _enrichStoryDetail(StoryDetail base, String resolvedUrl) async {
+    final slugMatch = RegExp(r'/detail/watch/([^/?]+)').firstMatch(resolvedUrl) ??
+        RegExp(r'/detail/watch/([^/?]+)').firstMatch(base.story.url);
+    final slug = slugMatch?.group(1);
+    if (slug == null) return base;
+
+    final query = Uri.encodeComponent(base.story.title.isNotEmpty ? base.story.title : slug.replaceAll('-', ' '));
+    final results = await Future.wait([
+      httpGet('https://nartodrama.com/e/rs/detail/watch/${Uri.encodeComponent(slug)}/check-new-episodes?lang=fr-FR'),
+      httpGet('https://nartodrama.com/search?q=$query&limit=10&lang=fr-FR', ajax: true),
+    ]);
+
+    int? count = base.story.episodeCount;
+    final countBody = results[0];
+    if (count == null && countBody != null) {
+      try {
+        final d = jsonDecode(countBody) as Map<String, dynamic>;
+        final c = (d['current_count'] as num?) ?? (d['api_count'] as num?) ?? (d['new_count'] as num?);
+        if (c != null && c.toInt() > 0) count = c.toInt();
+      } catch (_) {}
+    }
+
+    final tagMap = <String, String>{};
+    for (final t in base.story.tags) {
+      final clean = t.replaceFirst('#', '').trim();
+      if (clean.isNotEmpty) tagMap.putIfAbsent(clean.toLowerCase(), () => clean);
+    }
+    String? extraDesc;
+    final searchBody = results[1];
+    if (searchBody != null) {
+      try {
+        final d = jsonDecode(searchBody) as Map<String, dynamic>;
+        final items = (d['items'] as List?) ?? const [];
+        for (final item in items) {
+          final m = item as Map<String, dynamic>;
+          final u = m['url'] as String? ?? '';
+          final um = RegExp(r'/detail/watch/([^/?]+)').firstMatch(u);
+          if (um == null || um.group(1) != slug) continue;
+          for (final t in (m['tags'] as List?) ?? const []) {
+            final clean = '$t'.replaceFirst('#', '').trim();
+            if (clean.isNotEmpty) tagMap.putIfAbsent(clean.toLowerCase(), () => clean);
+          }
+          final desc = (m['description'] as String?)?.trim();
+          if (desc != null && desc.isNotEmpty) extraDesc = desc;
+        }
+      } catch (_) {}
+    }
+
+    final tags = tagMap.values.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    // Genres explicites issus de l'index `/genre/` + genres déduits des tags.
+    await indexLocalGenres();
+    final genreSet = <String>{
+      ...GenreMapper.inferFromTags(tags),
+      ...?_indexedGenresBySlug[slug],
+    };
+    final genres = genreSet.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return StoryDetail(
+      story: base.story.copyWith(
+        tags: tags,
+        episodeCount: count,
+        description: (base.story.description != null && base.story.description!.isNotEmpty)
+            ? base.story.description
+            : extraDesc,
+      ),
+      tags: base.tags,
+      genres: base.genres,
+      providers: base.providers,
+      provider: base.provider,
+      storyGenres: genres,
+    );
+  }
+
+  static DateTime? _lastGenreIndexAt;
+  static Future<int>? _genreIndexRunning;
+  static final Map<String, Set<String>> _indexedGenresBySlug = {};
+
+  /// Indexe la page 1 de chaque genre canonique (`/genre/<slug>`) en HTTP simple :
+  /// associe les genres publiés du site aux histoires déjà présentes en base.
+  static Future<int> indexLocalGenres({bool force = false}) async {
+    if (_genreIndexRunning != null) return _genreIndexRunning!;
+    final last = _lastGenreIndexAt;
+    if (!force && last != null && DateTime.now().difference(last) < const Duration(hours: 6)) {
+      return 0;
+    }
+    final run = _runGenreIndex().whenComplete(() => _genreIndexRunning = null);
+    _genreIndexRunning = run;
+    return run;
+  }
+
+  static Future<int> _runGenreIndex() async {
+    final bySlug = <String, Set<String>>{};
+    final labelByGenreSlug = {for (final e in GenreMapper.slugs.entries) e.value: e.key};
+
+    void handlePage(String body) {
+      if (!body.contains('data-watch-url')) return;
+      final artRe = RegExp(r'<article\b[^>]*data-watch-url="([^"]+)"[^>]*>([\s\S]*?)</article>');
+      for (final m in artRe.allMatches(body)) {
+        final wm = RegExp(r'/detail/watch/([^/?]+)').firstMatch(m.group(1)!);
+        if (wm == null) continue;
+        final slug = wm.group(1)!;
+        final inner = m.group(2)!;
+        final set = bySlug.putIfAbsent(slug, () => <String>{});
+        for (final gm in RegExp(r'href="[^"]*/genre/([a-z0-9\-]+)[^"]*"').allMatches(inner)) {
+          final label = labelByGenreSlug[gm.group(1)];
+          if (label != null) set.add(label);
+        }
+      }
+    }
+
+    // Page 1 uniquement (25 histoires par genre) : léger et évite le rate-limit 429.
+    final entries = GenreMapper.slugs.entries.toList();
+    for (var i = 0; i < entries.length; i += 4) {
+      final batch = entries.sublist(i, (i + 4).clamp(0, entries.length));
+      await Future.wait(batch.map((e) async {
+        final html = await httpGetHtml('https://nartodrama.com/genre/${e.value}?lang=fr-FR&page=1');
+        if (html != null) handlePage(html);
+      }));
+    }
+    _indexedGenresBySlug.addAll(bySlug);
+    _lastGenreIndexAt = DateTime.now();
+
+    // Lie uniquement les histoires déjà présentes en base (pas d'insertion massive).
+    final db = DatabaseService.instance;
+    final existingUrls = await db.getStoryUrlsBySlug();
+    var linked = 0;
+    for (final e in existingUrls.entries) {
+      final genres = _indexedGenresBySlug[e.key]?.toList();
+      if (genres == null || genres.isEmpty) continue;
+      genres.sort();
+      await db.linkStoryTaxonomy(e.value, genres: genres, tags: null, replace: false);
+      linked++;
+    }
+    return linked;
+  }
+
+  static String _decodeEntities(String s) => s
+      .replaceAll('&amp;', '&')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#039;', "'")
+      .replaceAll('&apos;', "'")
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>');
 
   static Future<StoryDetail> _fetchStoryDetailWithNode(String url) async {
     final tmp = Directory.systemTemp.createTempSync('showdrama_detail_');
