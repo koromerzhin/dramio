@@ -26,6 +26,7 @@ export default class PubspecVersionPlugin extends Plugin {
   }
 
   getIncrementedVersion({ latestVersion, increment }) {
+    if (/^\d+\.\d+\.\d+$/.test(increment)) return increment;
     const [major, minor, patch] = latestVersion.split('.').map(Number);
     if (increment === 'major') return `${major + 1}.0.0`;
     if (increment === 'minor') return `${major}.${minor + 1}.0`;
