@@ -40,7 +40,10 @@ class MainActivity : FlutterActivity() {
             source.dataString
         } ?: return null
         val lower = raw.lowercase()
-        return if (lower.contains("dramio:") || lower.contains("nartodrama.com/detail/watch/")) raw else null
+        return if (lower.contains("dramio:") ||
+            lower.contains("nartodrama.com/detail/watch/") ||
+            lower.contains("koromerzhin.github.io/dramio/")
+        ) raw else null
     }
 
     private fun handleLinkIntent(source: Intent?) {

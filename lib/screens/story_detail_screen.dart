@@ -562,7 +562,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   }
 
   Future<void> _showShareSheet() async {
-    final appLink = buildStoryShareLink(_story.url);
+    final appLink = buildStoryQrLink(_story.url);
     final webLink = canonicalStoryUrl(_story.url);
     final messenger = ScaffoldMessenger.of(context);
     await showModalBottomSheet<void>(

@@ -61,4 +61,19 @@ void main() {
       );
     },
   );
+
+  test('buildStoryQrLink produces https App Link and round-trips', () {
+    final link = buildStoryQrLink(
+      'https://nartodrama.com/detail/watch/fairy-tail?lang=fr-FR&from=home',
+    );
+    expect(link, 'https://koromerzhin.github.io/dramio/s/?slug=fairy-tail');
+    expect(
+      extractStoryUrlFromShareLink(link),
+      'https://nartodrama.com/detail/watch/fairy-tail?lang=fr-FR',
+    );
+    expect(
+      extractStoryUrlFromShareLink('Regarde : $link !'),
+      'https://nartodrama.com/detail/watch/fairy-tail?lang=fr-FR',
+    );
+  });
 }

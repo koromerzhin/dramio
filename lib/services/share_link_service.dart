@@ -13,10 +13,15 @@ String canonicalStoryUrl(String raw) {
   return 'https://nartodrama.com/detail/watch/${m.group(1)}?lang=fr-FR';
 }
 
+String? _slugOf(String storyUrl) {
+  return RegExp(r'/detail/watch/([^/?#]+)')
+      .firstMatch(canonicalStoryUrl(storyUrl))
+      ?.group(1);
+}
+
 String buildStoryShareLink(String storyUrl) {
   final clean = canonicalStoryUrl(storyUrl);
-  final m = RegExp(r'/detail/watch/([^/?#]+)').firstMatch(clean);
-  final slug = m?.group(1);
+  final slug = _slugOf(clean);
   if (slug != null && slug.isNotEmpty) {
     return 'dramio://story/$slug';
   }
@@ -27,9 +32,30 @@ String buildStoryShareLink(String storyUrl) {
   ).toString();
 }
 
+/// Lien HTTPS (Android App Link vérifié) : reconnu comme un lien web par tous les
+/// scanners QR et applications de messagerie, ouvre directement Dramio.
+String buildStoryQrLink(String storyUrl) {
+  final slug = _slugOf(storyUrl);
+  if (slug != null && slug.isNotEmpty) {
+    return 'https://koromerzhin.github.io/dramio/s/?slug=${Uri.encodeQueryComponent(slug)}';
+  }
+  return buildStoryShareLink(storyUrl);
+}
+
 String? extractStoryUrlFromShareLink(String input) {
   final text = input.trim();
   if (text.isEmpty) return null;
+  final lm = RegExp(
+    r'https?://koromerzhin\.github\.io/dramio/s/?[^\s<>"»«]*',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (lm != null) {
+    final rawUrl = lm.group(0)!.replaceAll(RegExp(r'[.,;!?)]+$'), '');
+    final slug = Uri.tryParse(rawUrl)?.queryParameters['slug'];
+    if (slug != null && slug.isNotEmpty) {
+      return canonicalStoryUrl('https://nartodrama.com/detail/watch/$slug');
+    }
+  }
   final uri = Uri.tryParse(text);
   if (uri != null && uri.scheme == 'dramio') {
     final target = uri.queryParameters['url'];
