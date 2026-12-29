@@ -29,10 +29,54 @@ class MainActivity : FlutterActivity() {
     private val requestImportCode = 4202
     private var pendingDbActionResult: MethodChannel.Result? = null
     private var dbPathForAction: String = ""
+    private var pendingDeepLink: String? = null
+    private var linkChannel: MethodChannel? = null
+
+    private fun handleLinkIntent(source: Intent?) {
+        val data = source?.dataString ?: return
+        if (!data.startsWith("dramio://")) return
+        val ch = linkChannel
+        if (ch != null) {
+            ch.invokeMethod("onLink", data)
+        } else {
+            pendingDeepLink = data
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLinkIntent(intent)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         OfflineDownloader.register(flutterEngine.dartExecutor.binaryMessenger)
+        val lc = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dramio/links")
+        linkChannel = lc
+        lc.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialLink" -> {
+                    result.success(pendingDeepLink)
+                    pendingDeepLink = null
+                }
+                "shareText" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    val subject = call.argument<String>("subject") ?: "Dramio"
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    startActivity(Intent.createChooser(send, subject))
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+        val initialData = intent?.dataString
+        if (initialData != null && initialData.startsWith("dramio://")) {
+            pendingDeepLink = initialData
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dramio/notifications").setMethodCallHandler { call, result ->
             when (call.method) {
                 "requestPermission" -> {

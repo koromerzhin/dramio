@@ -2,7 +2,9 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../models/catalog.dart';
 import '../models/episode.dart';
@@ -14,6 +16,7 @@ import '../services/notification_service.dart';
 import '../services/nartodrama_service.dart';
 import '../services/offline_download_service.dart';
 import '../services/progress_service.dart';
+import '../services/share_link_service.dart';
 import '../services/watched_service.dart';
 import 'player_screen.dart';
 
@@ -556,6 +559,98 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  Future<void> _showShareSheet() async {
+    final appLink = buildStoryShareLink(_story.url);
+    final webLink = canonicalStoryUrl(_story.url);
+    final messenger = ScaffoldMessenger.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Partager « ${_story.title} »',
+                style: Theme.of(ctx).textTheme.titleMedium,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              Center(
+                child: Container(
+                  color: Colors.white,
+                  child: QrImageView(data: appLink, size: 190),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'L’autre personne scanne ce QR avec son téléphone : l’histoire s’ouvre dans Dramio. Elle peut aussi ouvrir le lien reçu.',
+                textAlign: TextAlign.center,
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                icon: const Icon(Icons.send),
+                label: const Text('Envoyer à un ami (lien Dramio)'),
+                onPressed: () async {
+                  final shared = await ShareLinkService.instance.shareText(
+                    'Découvre « ${_story.title} » sur Dramio : $appLink',
+                    'Partager ${_story.title}',
+                  );
+                  if (!shared) {
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Lien Dramio copié dans le presse-papiers',
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.public),
+                label: const Text('Envoyer l’adresse web (navigateur)'),
+                onPressed: () async {
+                  final shared = await ShareLinkService.instance.shareText(
+                    'Découvre « ${_story.title} » : $webLink',
+                    'Partager ${_story.title}',
+                  );
+                  if (!shared) {
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Adresse web copiée dans le presse-papiers',
+                        ),
+                      ),
+                    );
+                  }
+                },
+              ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                icon: const Icon(Icons.copy),
+                label: const Text('Copier le lien Dramio'),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: appLink));
+                  if (ctx.mounted) {
+                    Navigator.pop(ctx);
+                  }
+                  messenger.showSnackBar(
+                    const SnackBar(content: Text('Lien Dramio copié')),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final episodeCount = _story.episodeCount ?? _episodes.length;
@@ -571,6 +666,11 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
               : null,
           title: Text(_story.title),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.share),
+              tooltip: 'Partager cette histoire',
+              onPressed: _showShareSheet,
+            ),
             IconButton(
               icon: _refreshingAll
                   ? const SizedBox(

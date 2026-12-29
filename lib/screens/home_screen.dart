@@ -10,6 +10,7 @@ import '../services/database_service.dart';
 import '../services/notification_service.dart';
 import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
+import '../services/share_link_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
 import 'search_screen.dart';
@@ -456,6 +457,49 @@ class _HomeScreenState extends State<HomeScreen>
     });
   }
 
+  Future<void> _openSharedLinkDialog() async {
+    final controller = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ouvrir une histoire partagée'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            hintText: 'Colle un lien dramio://story?… ou https://nartodrama.com/detail/watch/…',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              final text = controller.text;
+              Navigator.pop(ctx);
+              final ok = await ShareLinkService.instance.openLink(text);
+              if (!ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Lien non reconnu : utilise un lien dramio:// ou une fiche nartodrama.com/detail/watch/…',
+                    ),
+                  ),
+                );
+              }
+            },
+            child: const Text('Ouvrir'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final onCatalogTab = _tabs.index == 0;
@@ -484,6 +528,11 @@ class _HomeScreenState extends State<HomeScreen>
                 ),
               ],
             ),
+          IconButton(
+            icon: const Icon(Icons.link),
+            tooltip: 'Ouvrir un lien partagé',
+            onPressed: _openSharedLinkDialog,
+          ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: onCatalogTab

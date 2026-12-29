@@ -56,6 +56,7 @@ dependencies:
 
   # Accès aux dossiers de l'application (export M3U).
   path_provider: ^2.1.7
+  qr_flutter: ^4.1.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -4,6 +4,7 @@ import 'package:media_kit/media_kit.dart';
 import 'screens/main_screen.dart';
 import 'services/app_settings.dart';
 import 'services/notification_service.dart';
+import 'services/share_link_service.dart';
 import 'services/theme_service.dart';
 
 void main() async {
@@ -13,6 +14,7 @@ void main() async {
   await AppSettings.instance.load();
   runApp(const DramioApp());
   NotificationService.init();
+  ShareLinkService.instance.init();
 }
 
 class DramioApp extends StatelessWidget {
@@ -31,7 +33,10 @@ class DramioApp extends StatelessWidget {
           useMaterial3: true,
         ),
         darkTheme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple, brightness: Brightness.dark),
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: Colors.deepPurple,
+            brightness: Brightness.dark,
+          ),
           useMaterial3: true,
         ),
         home: const SplashScreen(child: MainScreen()),
@@ -77,10 +82,22 @@ class _SplashScreenState extends State<SplashScreen> {
                     SizedBox(height: 16),
                     Text(
                       'Dramio',
-                      style: TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.bold, letterSpacing: 1.5),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 36,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.5,
+                      ),
                     ),
                     SizedBox(height: 32),
-                    SizedBox(width: 28, height: 28, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.5)),
+                    SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2.5,
+                      ),
+                    ),
                   ],
                 ),
               ),
