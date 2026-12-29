@@ -18,7 +18,7 @@ void main() async {
   ShareLinkService.instance.init();
   Future.delayed(
     const Duration(seconds: 3),
-    () => UpdateService.instance.checkInBackground(),
+    () => UpdateService.instance.checkInBackground(force: true),
   );
 }
 
@@ -30,6 +30,8 @@ class DramioApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeModeNotifier,
       builder: (ctx, mode, _) => MaterialApp(
+        navigatorKey: UpdateService.navigatorKey,
+        scaffoldMessengerKey: UpdateService.messengerKey,
         title: 'Dramio',
         debugShowCheckedModeBanner: false,
         themeMode: mode,
@@ -59,15 +61,30 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen>
+    with WidgetsBindingObserver {
   bool _ready = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     Future.delayed(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _ready = true);
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      UpdateService.instance.checkInBackground();
+    }
   }
 
   @override

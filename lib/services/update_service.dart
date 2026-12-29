@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -59,6 +60,13 @@ class UpdateService {
   static const String latestReleaseApi =
       'https://api.github.com/repos/koromerzhin/dramio/releases/latest';
   static const MethodChannel _channel = MethodChannel('dramio/notifications');
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
+  static final GlobalKey<ScaffoldMessengerState> messengerKey =
+      GlobalKey<ScaffoldMessengerState>();
+
+  DateTime? _lastCheckAt;
+  Future<void>? _inFlight;
 
   /// Non null uniquement quand une version plus récente a été trouvée (bannière UI).
   final ValueNotifier<AppUpdateInfo?> availableUpdate =
@@ -72,7 +80,23 @@ class UpdateService {
     return '1.0.0';
   }
 
-  Future<AppUpdateInfo> checkForUpdate() async {
+  Future<AppUpdateInfo> checkForUpdate() {
+    final running = _inFlight;
+    if (running != null) {
+      return running
+          .then((_) => _lastInfo!)
+          .timeout(const Duration(seconds: 30));
+    }
+    final future = _runCheck();
+    _inFlight = future.then<void>((_) {}, onError: (_) {}).whenComplete(() {
+      _inFlight = null;
+    });
+    return future;
+  }
+
+  AppUpdateInfo? _lastInfo;
+
+  Future<AppUpdateInfo> _runCheck() async {
     final current = await currentVersion();
     final body = await NartodramaService.httpGet(latestReleaseApi, ajax: true);
     if (body == null || body.isEmpty) {
@@ -101,16 +125,67 @@ class UpdateService {
       tagName: tag,
       releaseUrl: htmlUrl,
     );
+    _lastCheckAt = DateTime.now();
+    _lastInfo = info;
     availableUpdate.value = info.isNewer ? info : null;
     return info;
   }
 
-  Future<void> checkInBackground() async {
-    try {
-      await checkForUpdate();
-    } catch (_) {
-      // Silencieux au démarrage (hors-ligne, limite de débit GitHub, etc.).
+  /// Vérification au démarrage (et au retour d'arrière-plan) avec retour visible.
+  Future<void> checkInBackground({bool force = false}) async {
+    final last = _lastCheckAt;
+    if (!force &&
+        (last == null ||
+            DateTime.now().difference(last) < const Duration(minutes: 30))) {
+      return;
     }
+    try {
+      final info = await checkForUpdate();
+      if (!info.isNewer) {
+        messengerKey.currentState?.showSnackBar(
+          SnackBar(
+            content: Text(
+              'Vérification GitHub : Dramio est à jour (v${info.currentVersion})',
+            ),
+            duration: const Duration(seconds: 3),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        _showUpdateDialog(info);
+      }
+    } catch (e) {
+      debugPrint('startup update check failed: $e');
+    }
+  }
+
+  void _showUpdateDialog(AppUpdateInfo info) {
+    final overlayContext = navigatorKey.currentState?.overlay?.context;
+    if (overlayContext == null || !overlayContext.mounted) return;
+    showDialog<void>(
+      context: overlayContext,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.system_update),
+        title: Text('Nouvelle version ${info.tagName} disponible'),
+        content: Text(
+          'Version installée : ${info.currentVersion}.\n'
+          'Une nouvelle version est disponible sur GitHub.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Plus tard'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              openReleaseUrl(info.releaseUrl);
+            },
+            child: const Text('Ouvrir GitHub'),
+          ),
+        ],
+      ),
+    );
   }
 
   void clearBanner() {
