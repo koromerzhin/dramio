@@ -51,7 +51,7 @@ Lecture vidéo uniquement à partir des liens directs obtenus : aucune publicit�
 
 - **Flutter SDK 3.50.4** (channel stable). L’interface utilise le package `material_ui` (`package:material_ui/material_ui.dart`), pas `flutter/material`.
 - **Linux** : `libmpv-dev` et `libwebkit2gtk-4.1-dev` (Fedora : `mpv-devel`, `webkit2gtk4.1-devel`), plus `clang`, `cmake`, `ninja-build`, `pkg-config`, `libgtk-3-dev`, ainsi que `node` + Playwright/Chromium (chemins candidats configurés dans `nartodrama_service.dart`) pour l’extraction.
-- **Android** : Android SDK, Java 17 (Gradle), appareil avec Android SDK supporté par Flutter. Pour la build APK release : signature avec la clé debug actuellement configurée dans `build.gradle.kts` (permet de mettre à jour l’application installée sans la désinstaller).
+- **Android** : Android SDK, Java 17 (Gradle), appareil avec Android SDK supporté par Flutter. Les builds APK release sont signés avec la clé de release de Dramio (voir « Signature Android »).
 
 ```bash
 # Sur le PC de développement :
@@ -87,9 +87,18 @@ bash scripts/build_appimage.sh
 Deux workflows GitHub Actions sont configurés dans `.github/workflows/` :
 
 - **`ci.yml`** : à chaque push sur `main`, `develop`, `feature/*`, `fix/*` et sur les Pull Requests, lance `flutter analyze`, `flutter test`, un build Linux release et un build APK debug.
-- **`release.yml`** : déclenché par un tag `v*` (ou manuellement via *workflow_dispatch*). Lance les tests, compile l’APK release et l’AppImage Linux, puis :
+- **`release.yml`** : déclenché par un tag `v*` (ou manuellement via *workflow_dispatch*). Lance les tests, compile l’APK release signée avec la clé de production et l’AppImage Linux, vérifie la signature, puis :
   - joint automatiquement à la **GitHub Release** `dramio-android-release.apk`, `dramio-linux-x86_64.AppImage` et `dramio-linux-x64.tar.gz` en cas de tag ;
   - téléverse ces fichiers en artefacts téléchargeables pour les lancements manuels.
+
+### Signature Android (release)
+
+- **Keystore local** : `~/.android/dramio-release.jks` (alias `dramio`, RSA 4096). Ses paramètres (mot de passe, chemin) sont lus depuis `android/key.properties` — ce fichier et les `*.jks`/`*.keystore` sont ignorés par git et ne doivent **jamais** être commités.
+- **CI GitHub Actions** : `release.yml` reconstruit `key.properties` à partir des secrets GitHub `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD` et `KEY_ALIAS` avant `flutter build apk --release`.
+- **Sans `android/key.properties`** : un build release local retombe sur la signature debug (confort développement). La CI release, elle, utilise toujours la vraie clé.
+- **Sauvegarde indispensable** : conserve précieusement le fichier `.jks` et son mot de passe (`android/key.properties`). Sans cette clé, impossible de publier une mise à jour qui s’installe par-dessus l’application existante.
+- **Migration depuis une version signée debug** : le certificat release diffère du certificat debug. Sur un téléphone où Dramio est déjà installé en version debug, il faut **désinstaller l’ancienne application avant d’installer la version signée release** (fais d’abord une sauvegarde de la base via *Paramètres → Sauvegarde* puis restaure-la après réinstallation).
+- **App Links** : les deux empreintes (debug et release) sont déclarées dans `assetlinks.json` sur `koromerzhin.github.io`, donc les QR codes / liens HTTPS ouvrent bien l’application dans les deux cas.
 
 ### Créer une release avec `release-it`
 

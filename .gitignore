@@ -51,3 +51,10 @@ app.*.map.json
 /node_modules/
 
 android/.kotlin/
+
+# Clés de signature Android (jamais versionnées)
+*.keystore
+*.jks
+android/key.properties
+
+/android/build/
