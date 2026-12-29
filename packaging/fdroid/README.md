@@ -94,3 +94,8 @@ UpdateCheckData: 'pubspec.yaml|version:\s.+\+(\d+)|.|version:\s(.+)\+'
 C’est la syntaxe officielle F-Droid pour les applications Flutter dont `pubspec.yaml` est à la racine. À chaque nouveau tag `vX.Y.Z` (avec `version: X.Y.Z+N` dans `pubspec.yaml`), le bot F-Droid détecte automatiquement la nouvelle version, ajoute un bloc `Builds` et lance le build.
 
 N’oubliez pas que le script `python3 scripts/patch_android_plugins.py` est indispensable à chaque build release Android tant que `flutter_inappwebview_android` `1.1.3` n’est pas mis à jour sur pub.dev.
+
+## Merge Request ouverte
+
+MR officielle soumise : https://gitlab.com/fdroid/fdroiddata/-/merge_requests/64878
+Fork : https://gitlab.com/koromerzhin/fdroiddata (branche `dramio`).
