@@ -14,6 +14,7 @@ Flutter app (Linux/Windows/Android) to browse nartodrama.com dramas and play epi
 ```sh
 export PATH="/home/koromerzhin/flutter/bin:$PATH"
 flutter pub get
+python3 scripts/patch_android_plugins.py   # requis pour build APK : AGP 9 refuse proguard-android.txt de flutter_inappwebview_android 1.1.3
 flutter analyze
 flutter build linux          # output: build/linux/x64/release/bundle/dramio
 flutter run -d linux

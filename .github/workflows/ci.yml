@@ -35,7 +35,9 @@ jobs:
           sudo apt-get install -y libmpv-dev libwebkit2gtk-4.1-dev clang cmake ninja-build pkg-config libgtk-3-dev
 
       - name: Install dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          python3 scripts/patch_android_plugins.py
 
       - name: Static analysis (lints & errors)
         run: flutter analyze
