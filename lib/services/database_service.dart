@@ -45,7 +45,7 @@ class DatabaseService {
     _dbPath = path;
     return openDatabase(
       path,
-      version: 6,
+      version: 7,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createTaxonomyTables(db);
@@ -65,6 +65,9 @@ class DatabaseService {
         }
         if (oldVersion < 6) {
           await db.execute('ALTER TABLE episodes ADD COLUMN subtitle_url TEXT');
+        }
+        if (oldVersion < 7) {
+          await _migrateProgressV7(db);
         }
       },
       onCreate: (db, version) async {
@@ -97,10 +100,11 @@ class DatabaseService {
         ''');
         await db.execute('''
           CREATE TABLE progress (
-            story_url TEXT PRIMARY KEY,
+            story_url TEXT NOT NULL,
             episode_number INTEGER NOT NULL,
             position_seconds INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL,
+            PRIMARY KEY (story_url, episode_number),
             FOREIGN KEY(story_url) REFERENCES stories(url) ON DELETE CASCADE
           )
         ''');
@@ -815,6 +819,16 @@ class DatabaseService {
     );
   }
 
+  Future<void> unmarkWatched(String episodeUrl) async {
+    final database = await db;
+    await database.update(
+      'episodes',
+      {'watched': 0},
+      where: 'url = ?',
+      whereArgs: [episodeUrl],
+    );
+  }
+
   Future<bool> isWatched(String episodeUrl) async {
     final database = await db;
     final rows = await database.query(
@@ -848,8 +862,9 @@ class DatabaseService {
     final database = await db;
     final rows = await database.query(
       'progress',
-      where: 'story_url = ?',
+      where: 'story_url = ? AND position_seconds > 0',
       whereArgs: [storyUrl],
+      orderBy: 'updated_at DESC',
       limit: 1,
     );
     if (rows.isEmpty) return null;
@@ -857,5 +872,51 @@ class DatabaseService {
       'episode': rows.first['episode_number'] as int,
       'position': rows.first['position_seconds'] as int,
     };
+  }
+
+  Future<int> loadEpisodeProgress(String storyUrl, int episodeNumber) async {
+    final database = await db;
+    final rows = await database.query(
+      'progress',
+      columns: ['position_seconds'],
+      where: 'story_url = ? AND episode_number = ?',
+      whereArgs: [storyUrl, episodeNumber],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 0;
+    return rows.first['position_seconds'] as int;
+  }
+
+  Future<Map<int, int>> loadAllEpisodeProgress(String storyUrl) async {
+    final database = await db;
+    final rows = await database.query(
+      'progress',
+      columns: ['episode_number', 'position_seconds'],
+      where: 'story_url = ? AND position_seconds > 0',
+      whereArgs: [storyUrl],
+    );
+    return {
+      for (final r in rows)
+        r['episode_number'] as int: r['position_seconds'] as int,
+    };
+  }
+
+  Future<void> _migrateProgressV7(Database db) async {
+    await db.execute('ALTER TABLE progress RENAME TO progress_old_v7');
+    await db.execute('''
+      CREATE TABLE progress (
+        story_url TEXT NOT NULL,
+        episode_number INTEGER NOT NULL,
+        position_seconds INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (story_url, episode_number),
+        FOREIGN KEY(story_url) REFERENCES stories(url) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('''
+      INSERT OR REPLACE INTO progress (story_url, episode_number, position_seconds, updated_at)
+      SELECT story_url, episode_number, position_seconds, updated_at FROM progress_old_v7
+    ''');
+    await db.execute('DROP TABLE progress_old_v7');
   }
 }

@@ -65,8 +65,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _player = Player();
     _controller = VideoController(_player);
     _completedSub = _player.stream.completed.listen((done) {
-      if (done && mounted && _autoPlay && !_advancing) {
-        _next(auto: true);
+      if (done) {
+        _markCurrentCompleted();
+        if (mounted && _autoPlay && !_advancing) {
+          _next(auto: true);
+        }
+      }
+    });
+    _playingSub = _player.stream.playing.listen((playing) {
+      if (!playing) {
+        _saveProgress();
+      }
+    });
+    _progressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (mounted && !_loading && _player.state.playing) {
+        _saveProgress();
       }
     });
     _errorSub = _player.stream.error.listen((_) {
@@ -171,6 +184,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _openCurrent() async {
     final ep = _current;
+    _completedCurrent = false;
     setState(() {
       _loading = true;
       _errorText = null;
@@ -200,19 +214,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (localPath == null) {
           await EpisodeCacheService.saveOne(seriesUrl, ep);
         }
-        await WatchedService.markWatched(ep.url);
       }
       await _player.open(
         Media(localPath != null ? 'file://$localPath' : ep.url),
       );
       await _applyExternalSubtitle();
       if (seriesUrl != null) {
-        final p = await ProgressService.load(seriesUrl);
-        if (mounted &&
-            p != null &&
-            p['episode'] == ep.number &&
-            (p['position'] ?? 0) > 0) {
-          await _player.seek(Duration(seconds: p['position']!));
+        final posSec = await ProgressService.loadEpisode(seriesUrl, ep.number);
+        if (mounted && posSec > 5) {
+          await _player.seek(Duration(seconds: posSec));
         }
       }
     } catch (_) {
@@ -495,9 +505,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 
+  bool _completedCurrent = false;
+  StreamSubscription<bool>? _playingSub;
+  Timer? _progressTimer;
+
+  Future<void> _markCurrentCompleted() async {
+    final seriesUrl = widget.seriesUrl;
+    final number = _current.number;
+    if (seriesUrl == null || _completedCurrent) return;
+    _completedCurrent = true;
+    final epUrl = _current.url;
+    if (epUrl.isNotEmpty) {
+      await WatchedService.markWatched(epUrl);
+    }
+    await ProgressService.save(seriesUrl, number, 0);
+  }
+
   Future<void> _saveProgress() async {
-    if (widget.seriesUrl == null) return;
+    if (widget.seriesUrl == null || _completedCurrent) return;
     final pos = _player.state.position.inSeconds;
+    final dur = _player.state.duration.inSeconds;
+    if (isEpisodeFinished(pos, dur)) {
+      await _markCurrentCompleted();
+      return;
+    }
     if (pos <= 0) return;
     await ProgressService.save(widget.seriesUrl!, _current.number, pos);
   }
@@ -508,9 +539,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await _saveProgress();
     if (!mounted) return;
     setState(() => _index--);
-    if (widget.seriesUrl != null) {
-      await ProgressService.save(widget.seriesUrl!, _current.number, 0);
-    }
     await _openCurrent();
     _advancing = false;
   }
@@ -538,9 +566,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _advancing = false;
       return;
     }
-    if (widget.seriesUrl != null) {
-      await ProgressService.save(widget.seriesUrl!, ep.number, 0);
-    }
     if (!mounted) return;
     setState(() => _index = _playlist.indexWhere((e) => e.number == ep.number));
     await _openCurrent();
@@ -549,6 +574,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _progressTimer?.cancel();
+    _playingSub?.cancel();
     _tracksSub?.cancel();
     _completedSub?.cancel();
     _errorSub?.cancel();

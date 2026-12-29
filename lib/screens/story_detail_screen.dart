@@ -193,9 +193,17 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (mounted) setState(() => _watched = set);
   }
 
+  Map<int, int> _positions = {};
+
   Future<void> _loadProgress() async {
     final p = await ProgressService.load(_story.url);
-    if (mounted) setState(() => _progress = p);
+    final all = await ProgressService.loadAll(_story.url);
+    if (mounted) {
+      setState(() {
+        _progress = p;
+        _positions = all;
+      });
+    }
   }
 
   Future<void> _loadCachedEpisodes() async {
@@ -395,11 +403,64 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       isDubbedText(_story.title) ||
       _story.url.toLowerCase().contains('doublage');
 
+  Future<void> _onEpisodePressed(int number) async {
+    final pos = _positions[number] ?? 0;
+    if (pos < 10) {
+      await _resumePlayback(number);
+      return;
+    }
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Épisode $number',
+                style: Theme.of(ctx).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              Text('Tu t’es arrêté à ${_formatPosition(pos)}.'),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'resume'),
+                icon: const Icon(Icons.play_arrow),
+                label: Text('Reprendre à ${_formatPosition(pos)}'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, 'restart'),
+                icon: const Icon(Icons.replay),
+                label: const Text('Revoir depuis le début'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'restart') {
+      await ProgressService.save(_story.url, number, 0);
+      final ep = _episodes.where((e) => e.number == number).firstOrNull;
+      if (ep != null && ep.url.isNotEmpty) {
+        await WatchedService.unmarkWatched(ep.url);
+        if (mounted) {
+          setState(() => _watched = {..._watched}..remove(ep.url));
+        }
+      }
+      if (mounted) {
+        setState(() => _positions = {..._positions}..remove(number));
+      }
+    }
+    if (!mounted) return;
+    await _resumePlayback(number);
+  }
+
   Future<void> _openPlayer(Episode ep) async {
     final navigator = Navigator.of(context);
-    await WatchedService.markWatched(ep.url);
-    if (!mounted) return;
-    setState(() => _watched = {..._watched, ep.url});
     await navigator.push(
       MaterialPageRoute(
         builder: (_) => PlayerScreen(
@@ -927,10 +988,15 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                               ),
                           ],
                         ),
-                        subtitle: isDownloaded
-                            ? const Text(
-                                'Téléchargé',
-                                style: TextStyle(fontSize: 12),
+                        subtitle:
+                            (isDownloaded || (_positions[number] ?? 0) >= 10)
+                            ? Text(
+                                [
+                                  if (isDownloaded) 'Téléchargé',
+                                  if ((_positions[number] ?? 0) >= 10)
+                                    'Reprendre à ${_formatPosition(_positions[number]!)}',
+                                ].join(' · '),
+                                style: const TextStyle(fontSize: 12),
                               )
                             : null,
                         trailing: Row(
@@ -953,11 +1019,11 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
                               IconButton(
                                 icon: const Icon(Icons.play_arrow),
                                 tooltip: 'Regarder',
-                                onPressed: () => _resumePlayback(number),
+                                onPressed: () => _onEpisodePressed(number),
                               ),
                           ],
                         ),
-                        onTap: () => _resumePlayback(number),
+                        onTap: () => _onEpisodePressed(number),
                       );
                     },
                   ),
