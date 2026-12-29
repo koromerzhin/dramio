@@ -47,9 +47,19 @@ class DatabaseService {
       path,
       version: 5,
       onUpgrade: (db, oldVersion, newVersion) async {
-        if (oldVersion < 2) await _createTaxonomyTables(db);
-        if (oldVersion < 3) await db.execute('ALTER TABLE stories ADD COLUMN detail_loaded INTEGER NOT NULL DEFAULT 0');
-        if (oldVersion < 4) await db.execute('ALTER TABLE stories ADD COLUMN has_new_episode INTEGER NOT NULL DEFAULT 0');
+        if (oldVersion < 2) {
+          await _createTaxonomyTables(db);
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            'ALTER TABLE stories ADD COLUMN detail_loaded INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+        if (oldVersion < 4) {
+          await db.execute(
+            'ALTER TABLE stories ADD COLUMN has_new_episode INTEGER NOT NULL DEFAULT 0',
+          );
+        }
         if (oldVersion < 5) await _createDownloadsTable(db);
       },
       onCreate: (db, version) async {
@@ -150,10 +160,12 @@ class DatabaseService {
     // watched stored as set of urls; map to episodes
     final watchedUrls = watchedRaw.toSet();
     // We don't have story mapping here; store later when episodes loaded.
-    // Save watched urls in a temp prefs key for later? Instead, store in a table? Add watched_urls table? 
+    // Save watched urls in a temp prefs key for later? Instead, store in a table? Add watched_urls table?
     // For simplicity, keep watched in episodes table only; migration of watched urls happens lazily.
     // progress
-    final progressKeys = prefs.getKeys().where((k) => k.startsWith('progress_'));
+    final progressKeys = prefs.getKeys().where(
+      (k) => k.startsWith('progress_'),
+    );
     for (final k in progressKeys) {
       final url = k.substring('progress_'.length);
       final raw = prefs.getString(k);
@@ -206,7 +218,12 @@ class DatabaseService {
   }
 
   Future<void> _ensureStory(Database db, String url) async {
-    final existing = await db.query('stories', where: 'url = ?', whereArgs: [url], limit: 1);
+    final existing = await db.query(
+      'stories',
+      where: 'url = ?',
+      whereArgs: [url],
+      limit: 1,
+    );
     if (existing.isNotEmpty) return;
     await db.insert('stories', {
       'url': url,
@@ -227,7 +244,9 @@ class DatabaseService {
     changeNotifier.value++;
   }
 
-  static const MethodChannel _nativeChannel = MethodChannel('dramio/notifications');
+  static const MethodChannel _nativeChannel = MethodChannel(
+    'dramio/notifications',
+  );
 
   Future<void> closeDb() async {
     await _db?.close();
@@ -239,7 +258,10 @@ class DatabaseService {
   Future<String> exportBackup() async {
     try {
       final path = await dbPath;
-      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>('exportDatabase', {'dbPath': path});
+      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>(
+        'exportDatabase',
+        {'dbPath': path},
+      );
       if (res != null && res['ok'] == true) return 'ok';
       return 'cancelled';
     } on PlatformException catch (e) {
@@ -252,7 +274,10 @@ class DatabaseService {
     await closeDb();
     try {
       final path = await dbPath;
-      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>('importDatabase', {'dbPath': path});
+      final res = await _nativeChannel.invokeMethod<Map<dynamic, dynamic>>(
+        'importDatabase',
+        {'dbPath': path},
+      );
       if (res != null && res['ok'] == true) {
         await db; // réouvre et vérifie la base
         changeNotifier.value++;
@@ -261,25 +286,39 @@ class DatabaseService {
       await db; // réouvre l'ancienne base si annulation
       return 'cancelled';
     } on PlatformException catch (e) {
-      try { await db; } catch (_) {}
+      try {
+        await db;
+      } catch (_) {}
       return e.message ?? 'Fichier de sauvegarde invalide';
     }
   }
 
   // --- Stories ---
-  Future<void> upsertStory(Database? dbParam, Story story, {bool isFavorite = false}) async {
+  Future<void> upsertStory(
+    Database? dbParam,
+    Story story, {
+    bool isFavorite = false,
+  }) async {
     final database = dbParam ?? await db;
-    final rows = await database.query('stories', where: 'url = ?', whereArgs: [story.url], limit: 1);
+    final rows = await database.query(
+      'stories',
+      where: 'url = ?',
+      whereArgs: [story.url],
+      limit: 1,
+    );
     final old = rows.isNotEmpty ? rows.first : null;
     final previousFavorite = (old?['is_favorite'] as int? ?? 0) == 1;
     final previousDetail = (old?['detail_loaded'] as int? ?? 0) == 1;
     final previousNewEp = (old?['has_new_episode'] as int? ?? 0) == 1;
 
     // Ne jamais effacer des données déjà connues avec des valeurs vides (ex: refresh catalogue).
-    final oldTags = (old?['tags'] == null) ? const <String>[] : (jsonDecode(old!['tags'] as String) as List).cast<String>();
+    final oldTags = (old?['tags'] == null)
+        ? const <String>[]
+        : (jsonDecode(old!['tags'] as String) as List).cast<String>();
     final effectiveTags = story.tags.isNotEmpty ? story.tags : oldTags;
     final oldDesc = old?['description'] as String?;
-    final effectiveDesc = (story.description != null && story.description!.isNotEmpty)
+    final effectiveDesc =
+        (story.description != null && story.description!.isNotEmpty)
         ? story.description
         : (oldDesc ?? story.description);
     final oldTitle = old?['title'] as String?;
@@ -288,17 +327,26 @@ class DatabaseService {
     await database.insert('stories', {
       'url': story.url,
       'title': story.title.isNotEmpty ? story.title : (oldTitle ?? story.title),
-      'image_url': story.imageUrl.isNotEmpty ? story.imageUrl : (oldImage ?? ''),
+      'image_url': story.imageUrl.isNotEmpty
+          ? story.imageUrl
+          : (oldImage ?? ''),
       'description': effectiveDesc,
       'tags': jsonEncode(effectiveTags),
       'episode_count': story.episodeCount ?? (old?['episode_count'] as int?),
-      'is_favorite': (isFavorite || story.isFavorite || previousFavorite) ? 1 : 0,
+      'is_favorite': (isFavorite || story.isFavorite || previousFavorite)
+          ? 1
+          : 0,
       'detail_loaded': previousDetail ? 1 : 0,
       'has_new_episode': (story.hasNewEpisode || previousNewEp) ? 1 : 0,
       'updated_at': DateTime.now().millisecondsSinceEpoch,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
     if (effectiveTags.isNotEmpty) {
-      await _linkTaxonomy(database, story.url, tags: effectiveTags, replace: false);
+      await _linkTaxonomy(
+        database,
+        story.url,
+        tags: effectiveTags,
+        replace: false,
+      );
     }
   }
 
@@ -334,7 +382,9 @@ class DatabaseService {
         batch.insert('stories', {
           'url': url,
           'title': s.title.isNotEmpty ? s.title : (old?['title'] ?? ''),
-          'image_url': s.imageUrl.isNotEmpty ? s.imageUrl : (old?['image_url'] ?? ''),
+          'image_url': s.imageUrl.isNotEmpty
+              ? s.imageUrl
+              : (old?['image_url'] ?? ''),
           'description': old?['description'],
           'tags': jsonEncode(tags),
           'episode_count': s.episodeCount ?? (old?['episode_count'] as int?),
@@ -345,12 +395,26 @@ class DatabaseService {
         }, conflictAlgorithm: ConflictAlgorithm.replace);
 
         for (final g in c.genres) {
-          batch.insert('taxonomy', {'kind': 'genre', 'name': g}, conflictAlgorithm: ConflictAlgorithm.ignore);
-          batch.insert('story_taxonomy', {'story_url': url, 'kind': 'genre', 'name': g}, conflictAlgorithm: ConflictAlgorithm.ignore);
+          batch.insert('taxonomy', {
+            'kind': 'genre',
+            'name': g,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          batch.insert('story_taxonomy', {
+            'story_url': url,
+            'kind': 'genre',
+            'name': g,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
         for (final t in tags) {
-          batch.insert('taxonomy', {'kind': 'tag', 'name': t}, conflictAlgorithm: ConflictAlgorithm.ignore);
-          batch.insert('story_taxonomy', {'story_url': url, 'kind': 'tag', 'name': t}, conflictAlgorithm: ConflictAlgorithm.ignore);
+          batch.insert('taxonomy', {
+            'kind': 'tag',
+            'name': t,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          batch.insert('story_taxonomy', {
+            'story_url': url,
+            'kind': 'tag',
+            'name': t,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       }
       await batch.commit(noResult: true);
@@ -361,10 +425,17 @@ class DatabaseService {
 
   Future<Map<String, Set<String>>> getStoryGenresMap() async {
     final database = await db;
-    final rows = await database.query('story_taxonomy', columns: ['story_url', 'name'], where: 'kind = ?', whereArgs: ['genre']);
+    final rows = await database.query(
+      'story_taxonomy',
+      columns: ['story_url', 'name'],
+      where: 'kind = ?',
+      whereArgs: ['genre'],
+    );
     final out = <String, Set<String>>{};
     for (final r in rows) {
-      out.putIfAbsent(r['story_url'] as String, () => <String>{}).add(r['name'] as String);
+      out
+          .putIfAbsent(r['story_url'] as String, () => <String>{})
+          .add(r['name'] as String);
     }
     return out;
   }
@@ -385,18 +456,31 @@ class DatabaseService {
       .toList();
 
   Future<List<String>> _namesOf(Database database, String kind) async {
-    final rows = await database.query('taxonomy', columns: ['name'], where: 'kind = ?', whereArgs: [kind], orderBy: 'name COLLATE NOCASE');
+    final rows = await database.query(
+      'taxonomy',
+      columns: ['name'],
+      where: 'kind = ?',
+      whereArgs: [kind],
+      orderBy: 'name COLLATE NOCASE',
+    );
     return rows.map((r) => r['name'] as String).toList();
   }
 
-  Future<List<String>> getTaxonomy(String kind) async => _namesOf(await db, kind);
+  Future<List<String>> getTaxonomy(String kind) async =>
+      _namesOf(await db, kind);
 
   Future<Map<String, List<String>>> getStoryTaxonomy(String storyUrl) async {
     final database = await db;
-    final rows = await database.query('story_taxonomy', where: 'story_url = ?', whereArgs: [storyUrl]);
+    final rows = await database.query(
+      'story_taxonomy',
+      where: 'story_url = ?',
+      whereArgs: [storyUrl],
+    );
     final result = <String, List<String>>{};
     for (final r in rows) {
-      result.putIfAbsent(r['kind'] as String, () => []).add(r['name'] as String);
+      result
+          .putIfAbsent(r['kind'] as String, () => [])
+          .add(r['name'] as String);
     }
     for (final list in result.values) {
       list.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
@@ -406,26 +490,55 @@ class DatabaseService {
 
   Future<bool> isDetailLoaded(String url) async {
     final database = await db;
-    final rows = await database.query('stories', columns: ['detail_loaded'], where: 'url = ?', whereArgs: [url], limit: 1);
+    final rows = await database.query(
+      'stories',
+      columns: ['detail_loaded'],
+      where: 'url = ?',
+      whereArgs: [url],
+      limit: 1,
+    );
     return rows.isNotEmpty && (rows.first['detail_loaded'] as int? ?? 0) == 1;
   }
 
   Future<void> markDetailLoaded(String url) async {
     final database = await db;
     await _ensureStory(database, url);
-    await database.update('stories', {'detail_loaded': 1}, where: 'url = ?', whereArgs: [url]);
+    await database.update(
+      'stories',
+      {'detail_loaded': 1},
+      where: 'url = ?',
+      whereArgs: [url],
+    );
   }
 
   Future<void> saveTaxonomy(String kind, Iterable<String> names) async {
     final database = await db;
     for (final name in _cleanNames(names)) {
-      await database.insert('taxonomy', {'kind': kind, 'name': name}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      await database.insert('taxonomy', {
+        'kind': kind,
+        'name': name,
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
   }
 
-  Future<void> linkStoryTaxonomy(String storyUrl, {Iterable<String>? tags, Iterable<String>? genres, Iterable<String>? providers, String? provider, bool replace = true}) async {
+  Future<void> linkStoryTaxonomy(
+    String storyUrl, {
+    Iterable<String>? tags,
+    Iterable<String>? genres,
+    Iterable<String>? providers,
+    String? provider,
+    bool replace = true,
+  }) async {
     final database = await db;
-    await _linkTaxonomy(database, storyUrl, tags: tags, genres: genres, providers: providers, provider: provider, replace: replace);
+    await _linkTaxonomy(
+      database,
+      storyUrl,
+      tags: tags,
+      genres: genres,
+      providers: providers,
+      provider: provider,
+      replace: replace,
+    );
   }
 
   Future<void> _linkTaxonomy(
@@ -444,28 +557,49 @@ class DatabaseService {
 
     // Les tags d'une histoire correspondent souvent à un genre du site : on les lie.
     if (genreList == null || genreList.isEmpty) {
-      final inferred = tagList != null ? GenreMapper.inferFromTags(tagList) : <String>[];
-      final known = (await _namesOf(database, 'genre')).map((g) => GenreMapper.normalize(g)).toSet();
-      final extra = tagList?.where((t) => known.contains(GenreMapper.normalize(t))) ?? const <String>[];
-      final combined = {...inferred, ...extra}.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      final inferred = tagList != null
+          ? GenreMapper.inferFromTags(tagList)
+          : <String>[];
+      final known = (await _namesOf(
+        database,
+        'genre',
+      )).map((g) => GenreMapper.normalize(g)).toSet();
+      final extra =
+          tagList?.where((t) => known.contains(GenreMapper.normalize(t))) ??
+          const <String>[];
+      final combined = {...inferred, ...extra}.toList()
+        ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
       if (genreList == null || combined.isNotEmpty) genreList = combined;
     }
     if (provider != null && provider.isNotEmpty) {
       final known = await _namesOf(database, 'provider');
       final match = known.firstWhere(
-        (p) => p.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') == provider.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''),
+        (p) =>
+            p.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') ==
+            provider.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), ''),
         orElse: () => provider,
       );
       providerList = {...?(providerList), match}.toList();
     }
 
-    for (final entry in {'tag': tagList, 'genre': genreList, 'provider': providerList}.entries) {
+    for (final entry in {
+      'tag': tagList,
+      'genre': genreList,
+      'provider': providerList,
+    }.entries) {
       if (entry.value == null) continue;
       if (replace && entry.value!.isNotEmpty) {
-        await database.delete('story_taxonomy', where: 'story_url = ? AND kind = ?', whereArgs: [storyUrl, entry.key]);
+        await database.delete(
+          'story_taxonomy',
+          where: 'story_url = ? AND kind = ?',
+          whereArgs: [storyUrl, entry.key],
+        );
       }
       for (final name in entry.value!) {
-        await database.insert('taxonomy', {'kind': entry.key, 'name': name}, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await database.insert('taxonomy', {
+          'kind': entry.key,
+          'name': name,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
         await database.insert('story_taxonomy', {
           'story_url': storyUrl,
           'kind': entry.key,
@@ -489,21 +623,36 @@ class DatabaseService {
   }
 
   Future<bool> _isFavorite(Database db, String url) async {
-    final rows = await db.query('stories', columns: ['is_favorite'], where: 'url = ?', whereArgs: [url], limit: 1);
+    final rows = await db.query(
+      'stories',
+      columns: ['is_favorite'],
+      where: 'url = ?',
+      whereArgs: [url],
+      limit: 1,
+    );
     if (rows.isEmpty) return false;
     return (rows.first['is_favorite'] as int? ?? 0) == 1;
   }
 
   Future<Story?> getStory(String url) async {
     final database = await db;
-    final rows = await database.query('stories', where: 'url = ?', whereArgs: [url], limit: 1);
+    final rows = await database.query(
+      'stories',
+      where: 'url = ?',
+      whereArgs: [url],
+      limit: 1,
+    );
     if (rows.isEmpty) return null;
     return _rowToStory(rows.first);
   }
 
   Future<List<Story>> getFavorites() async {
     final database = await db;
-    final rows = await database.query('stories', where: 'is_favorite = 1', orderBy: 'updated_at DESC');
+    final rows = await database.query(
+      'stories',
+      where: 'is_favorite = 1',
+      orderBy: 'updated_at DESC',
+    );
     return rows.map(_rowToStory).toList();
   }
 
@@ -526,7 +675,15 @@ class DatabaseService {
   Future<void> setFavorite(String url, bool value) async {
     final database = await db;
     await _ensureStory(database, url);
-    await database.update('stories', {'is_favorite': value ? 1 : 0, 'updated_at': DateTime.now().millisecondsSinceEpoch}, where: 'url = ?', whereArgs: [url]);
+    await database.update(
+      'stories',
+      {
+        'is_favorite': value ? 1 : 0,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      where: 'url = ?',
+      whereArgs: [url],
+    );
   }
 
   Future<bool> isFavorite(String url) async {
@@ -536,15 +693,26 @@ class DatabaseService {
 
   Future<void> markEpisodesSeen(String url) async {
     final database = await db;
-    await database.update('stories', {'has_new_episode': 0}, where: 'url = ?', whereArgs: [url]);
+    await database.update(
+      'stories',
+      {'has_new_episode': 0},
+      where: 'url = ?',
+      whereArgs: [url],
+    );
   }
 
-  Future<void> updateEpisodeCount(String url, int count, {bool markNew = false}) async {
+  Future<void> updateEpisodeCount(
+    String url,
+    int count, {
+    bool markNew = false,
+  }) async {
     final database = await db;
-    await database.update('stories', {
-      'episode_count': count,
-      if (markNew) 'has_new_episode': 1,
-    }, where: 'url = ?', whereArgs: [url]);
+    await database.update(
+      'stories',
+      {'episode_count': count, if (markNew) 'has_new_episode': 1},
+      where: 'url = ?',
+      whereArgs: [url],
+    );
   }
 
   Future<void> addRecent(String url) async {
@@ -561,7 +729,9 @@ class DatabaseService {
     imageUrl: (r['image_url'] as String?) ?? '',
     url: r['url'] as String,
     description: r['description'] as String?,
-    tags: (r['tags'] == null) ? const [] : (jsonDecode(r['tags'] as String) as List).cast<String>(),
+    tags: (r['tags'] == null)
+        ? const []
+        : (jsonDecode(r['tags'] as String) as List).cast<String>(),
     episodeCount: (r['episode_count'] as num?)?.toInt(),
     isFavorite: (r['is_favorite'] as int? ?? 0) == 1,
     hasNewEpisode: (r['has_new_episode'] as int? ?? 0) == 1,
@@ -596,33 +766,62 @@ class DatabaseService {
 
   Future<List<Episode>> loadEpisodes(String storyUrl) async {
     final database = await db;
-    final rows = await database.query('episodes', where: 'story_url = ?', whereArgs: [storyUrl], orderBy: 'number ASC');
-    return rows.map((r) => Episode(
-      number: r['number'] as int,
-      url: r['url'] as String,
-    )).toList();
+    final rows = await database.query(
+      'episodes',
+      where: 'story_url = ?',
+      whereArgs: [storyUrl],
+      orderBy: 'number ASC',
+    );
+    return rows
+        .map(
+          (r) => Episode(
+            number: r['number'] as int,
+            url: r['url'] as String,
+            customTitle: r['title'] as String?,
+          ),
+        )
+        .toList();
   }
 
   Future<Set<String>> watchedUrls() async {
     final database = await db;
-    final rows = await database.query('episodes', columns: ['url'], where: 'watched = 1');
+    final rows = await database.query(
+      'episodes',
+      columns: ['url'],
+      where: 'watched = 1',
+    );
     return rows.map((r) => r['url'] as String).toSet();
   }
 
   Future<void> markWatched(String episodeUrl) async {
     final database = await db;
-    await database.update('episodes', {'watched': 1}, where: 'url = ?', whereArgs: [episodeUrl]);
+    await database.update(
+      'episodes',
+      {'watched': 1},
+      where: 'url = ?',
+      whereArgs: [episodeUrl],
+    );
   }
 
   Future<bool> isWatched(String episodeUrl) async {
     final database = await db;
-    final rows = await database.query('episodes', columns: ['watched'], where: 'url = ?', whereArgs: [episodeUrl], limit: 1);
+    final rows = await database.query(
+      'episodes',
+      columns: ['watched'],
+      where: 'url = ?',
+      whereArgs: [episodeUrl],
+      limit: 1,
+    );
     if (rows.isEmpty) return false;
     return (rows.first['watched'] as int? ?? 0) == 1;
   }
 
   // --- Progress ---
-  Future<void> saveProgress(String storyUrl, int episodeNumber, int positionSeconds) async {
+  Future<void> saveProgress(
+    String storyUrl,
+    int episodeNumber,
+    int positionSeconds,
+  ) async {
     final database = await db;
     await _ensureStory(database, storyUrl);
     await database.insert('progress', {
@@ -635,7 +834,12 @@ class DatabaseService {
 
   Future<Map<String, int>?> loadProgress(String storyUrl) async {
     final database = await db;
-    final rows = await database.query('progress', where: 'story_url = ?', whereArgs: [storyUrl], limit: 1);
+    final rows = await database.query(
+      'progress',
+      where: 'story_url = ?',
+      whereArgs: [storyUrl],
+      limit: 1,
+    );
     if (rows.isEmpty) return null;
     return {
       'episode': rows.first['episode_number'] as int,

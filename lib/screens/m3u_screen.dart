@@ -29,12 +29,15 @@ class _M3uScreenState extends State<M3uScreen> {
   Future<void> _load({bool silent = false}) async {
     if (!silent) setState(() => _loading = true);
     final dir = await getApplicationDocumentsDirectory();
-    final files = dir
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.toLowerCase().endsWith('.m3u'))
-        .toList()
-      ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    final files =
+        dir
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.toLowerCase().endsWith('.m3u'))
+            .toList()
+          ..sort(
+            (a, b) => b.statSync().modified.compareTo(a.statSync().modified),
+          );
     if (!mounted) return;
     setState(() {
       _files = files;
@@ -49,8 +52,14 @@ class _M3uScreenState extends State<M3uScreen> {
         title: Text('Supprimer ${file.uri.pathSegments.last} ?'),
         content: const Text('Le fichier M3U sera effacé du stockage.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Supprimer')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Supprimer'),
+          ),
         ],
       ),
     );
@@ -72,8 +81,16 @@ class _M3uScreenState extends State<M3uScreen> {
         pendingTitle = idx >= 0 ? line.substring(idx + 1).trim() : null;
       } else if (!line.startsWith('#')) {
         final match = RegExp(r'Épisode\s+(\d+)').firstMatch(pendingTitle ?? '');
-        final num = match != null ? int.tryParse(match.group(1)!) : episodes.length + 1;
-        episodes.add(Episode(number: num ?? (episodes.length + 1), url: line));
+        final num = match != null
+            ? int.tryParse(match.group(1)!)
+            : episodes.length + 1;
+        episodes.add(
+          Episode(
+            number: num ?? (episodes.length + 1),
+            url: line,
+            customTitle: pendingTitle,
+          ),
+        );
         pendingTitle = null;
       }
     }
@@ -112,40 +129,42 @@ class _M3uScreenState extends State<M3uScreen> {
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _files.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: const [
-                      SizedBox(height: 180),
-                      Center(
-                        child: Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 32),
-                          child: Text(
-                            'Aucune liste M3U pour l’instant.\nLes exports M3U (fiche histoire, bouton M3U) apparaîtront ici.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
+            ? ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [
+                  SizedBox(height: 180),
+                  Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 32),
+                      child: Text(
+                        'Aucune liste M3U pour l’instant.\nLes exports M3U (fiche histoire, bouton M3U) apparaîtront ici.',
+                        textAlign: TextAlign.center,
                       ),
-                    ],
-                  )
-                : ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    itemCount: _files.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (ctx, i) {
-                      final f = _files[i];
-                      return ListTile(
-                        leading: const Icon(Icons.playlist_play),
-                        title: Text(f.uri.pathSegments.last),
-                        subtitle: Text('${f.statSync().size ~/ 1024} Ko · touchez pour lire sans pub'),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          tooltip: 'Supprimer',
-                          onPressed: () => _deleteFile(f),
-                        ),
-                        onTap: () => _openPlaylist(f),
-                      );
-                    },
+                    ),
                   ),
+                ],
+              )
+            : ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemCount: _files.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (ctx, i) {
+                  final f = _files[i];
+                  return ListTile(
+                    leading: const Icon(Icons.playlist_play),
+                    title: Text(f.uri.pathSegments.last),
+                    subtitle: Text(
+                      '${f.statSync().size ~/ 1024} Ko · touchez pour lire sans pub',
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: 'Supprimer',
+                      onPressed: () => _deleteFile(f),
+                    ),
+                    onTap: () => _openPlaylist(f),
+                  );
+                },
+              ),
       ),
     );
   }
@@ -168,12 +187,38 @@ class _M3uPlaylistScreen extends StatelessWidget {
           final ep = episodes[i];
           return ListTile(
             leading: CircleAvatar(child: Text('${ep.number}')),
-            title: Text('Épisode ${ep.number}'),
-            subtitle: Text(ep.url, maxLines: 1, overflow: TextOverflow.ellipsis),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(ep.title, overflow: TextOverflow.ellipsis),
+                ),
+                if (ep.isDubbed)
+                  Tooltip(
+                    message: 'Traduction vocale (doublage)',
+                    child: const Padding(
+                      padding: EdgeInsets.only(left: 6),
+                      child: Icon(
+                        Icons.record_voice_over,
+                        size: 18,
+                        color: Colors.teal,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            subtitle: Text(
+              ep.url,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             trailing: const Icon(Icons.play_arrow),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => PlayerScreen(episode: ep, playlist: episodes),
+                builder: (_) => PlayerScreen(
+                  episode: ep,
+                  playlist: episodes,
+                  isDubbed: ep.isDubbed,
+                ),
               ),
             ),
           );

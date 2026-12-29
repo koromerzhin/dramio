@@ -20,12 +20,14 @@ class PlayerScreen extends StatefulWidget {
     required this.playlist,
     this.seriesUrl,
     this.episodeCount,
+    this.isDubbed = false,
   });
 
   final Episode episode;
   final List<Episode> playlist;
   final String? seriesUrl;
   final int? episodeCount;
+  final bool isDubbed;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -63,7 +65,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     });
     _errorSub = _player.stream.error.listen((_) {
-      if (mounted && !_loading && !_errorRetried && widget.seriesUrl != null && !_playingLocal) {
+      if (mounted &&
+          !_loading &&
+          !_errorRetried &&
+          widget.seriesUrl != null &&
+          !_playingLocal) {
         _retryWithFreshUrl();
       }
     });
@@ -91,7 +97,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _mergeEpisode(Episode ep) {
     if (!mounted) return;
     setState(() {
-      _playlist = _dedupeSort([..._playlist.where((e) => e.number != ep.number), ep]);
+      _playlist = _dedupeSort([
+        ..._playlist.where((e) => e.number != ep.number),
+        ep,
+      ]);
       _index = _playlist.indexWhere((e) => e.number == ep.number);
     });
   }
@@ -101,7 +110,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool get _hasNext =>
       _index < _playlist.length - 1 ||
       (widget.seriesUrl != null &&
-          (widget.episodeCount == null || _current.number < widget.episodeCount!));
+          (widget.episodeCount == null ||
+              _current.number < widget.episodeCount!));
 
   void _listenForDefaults() {
     _tracksSub?.cancel();
@@ -128,7 +138,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       final subMode = settings.subtitleMode.value;
       if (subMode == 'off') {
-        if (_player.state.track.subtitle.id != 'no') _player.setSubtitleTrack(SubtitleTrack.no());
+        if (_player.state.track.subtitle.id != 'no') {
+          _player.setSubtitleTrack(SubtitleTrack.no());
+        }
       } else if (subMode == 'fr' || subMode == 'en') {
         SubtitleTrack? match;
         for (final t in tracks.subtitle) {
@@ -156,7 +168,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _listenForDefaults();
     final seriesUrl = widget.seriesUrl;
     final localPath = seriesUrl != null
-        ? await OfflineDownloadService.instance.localFileFor(seriesUrl, ep.number)
+        ? await OfflineDownloadService.instance.localFileFor(
+            seriesUrl,
+            ep.number,
+          )
         : null;
     _playingLocal = localPath != null;
     try {
@@ -164,10 +179,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (localPath == null) await EpisodeCacheService.saveOne(seriesUrl, ep);
         await WatchedService.markWatched(ep.url);
       }
-      await _player.open(Media(localPath != null ? 'file://$localPath' : ep.url));
+      await _player.open(
+        Media(localPath != null ? 'file://$localPath' : ep.url),
+      );
       if (seriesUrl != null) {
         final p = await ProgressService.load(seriesUrl);
-        if (mounted && p != null && p['episode'] == ep.number && (p['position'] ?? 0) > 0) {
+        if (mounted &&
+            p != null &&
+            p['episode'] == ep.number &&
+            (p['position'] ?? 0) > 0) {
           await _player.seek(Duration(seconds: p['position']!));
         }
       }
@@ -204,7 +224,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _mergeEpisode(fresh);
       await _openCurrent();
     } catch (_) {
-      if (mounted) setState(() => _errorText = 'Lien vidéo indisponible pour l’épisode $number.');
+      if (mounted) {
+        setState(
+          () => _errorText = 'Lien vidéo indisponible pour l’épisode $number.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -214,12 +238,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<Episode?> _resolveEpisode(int number) async {
     final seriesUrl = widget.seriesUrl;
     if (seriesUrl != null) {
-      final local = await OfflineDownloadService.instance.localFileFor(seriesUrl, number);
+      final local = await OfflineDownloadService.instance.localFileFor(
+        seriesUrl,
+        number,
+      );
       if (local != null) {
         for (final e in _playlist) {
           if (e.number == number) return e;
         }
-        final cachedLocal = await DatabaseService.instance.loadEpisodes(seriesUrl);
+        final cachedLocal = await DatabaseService.instance.loadEpisodes(
+          seriesUrl,
+        );
         for (final e in cachedLocal) {
           if (e.number == number) {
             _mergeEpisode(e);
@@ -243,7 +272,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     try {
-      final found = await NartodramaService.extract(seriesUrl, episodeNumber: number);
+      final found = await NartodramaService.extract(
+        seriesUrl,
+        episodeNumber: number,
+      );
       if (found.isEmpty) return null;
       final ep = found.first;
       await EpisodeCacheService.saveOne(seriesUrl, ep);
@@ -271,23 +303,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 children: [
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Text('Piste vidéo', style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(
+                      'Piste vidéo',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
                   ListTile(
                     dense: true,
                     title: const Text('Automatique'),
-                    trailing: current.video.id == 'no' ? const Icon(Icons.check, size: 18) : null,
+                    trailing: current.video.id == 'no'
+                        ? const Icon(Icons.check, size: 18)
+                        : null,
                     onTap: () {
                       _player.setVideoTrack(VideoTrack.no());
                       Navigator.pop(ctx);
                     },
                   ),
-                  ...tracks.video.where((v) => v.id != 'no').map(
+                  ...tracks.video
+                      .where((v) => v.id != 'no')
+                      .map(
                         (v) => ListTile(
                           dense: true,
-                          title: Text(v.title ?? (v.h != null ? '${v.h}p' : 'Vidéo ${v.id}')),
-                          subtitle: v.h != null ? Text('${v.w ?? '?'}×${v.h}') : null,
-                          trailing: current.video.id == v.id ? const Icon(Icons.check, size: 18) : null,
+                          title: Text(
+                            v.title ??
+                                (v.h != null ? '${v.h}p' : 'Vidéo ${v.id}'),
+                          ),
+                          subtitle: v.h != null
+                              ? Text('${v.w ?? '?'}×${v.h}')
+                              : null,
+                          trailing: current.video.id == v.id
+                              ? const Icon(Icons.check, size: 18)
+                              : null,
                           onTap: () {
                             _player.setVideoTrack(v);
                             Navigator.pop(ctx);
@@ -297,22 +343,31 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   const Divider(),
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 8, 16, 4),
-                    child: Text('Sous-titres', style: TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(
+                      'Sous-titres',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ),
                   ListTile(
                     dense: true,
                     title: const Text('Désactivés'),
-                    trailing: current.subtitle.id == 'no' ? const Icon(Icons.check, size: 18) : null,
+                    trailing: current.subtitle.id == 'no'
+                        ? const Icon(Icons.check, size: 18)
+                        : null,
                     onTap: () {
                       _player.setSubtitleTrack(SubtitleTrack.no());
                       Navigator.pop(ctx);
                     },
                   ),
-                  ...tracks.subtitle.where((s) => s.id != 'no').map(
+                  ...tracks.subtitle
+                      .where((s) => s.id != 'no')
+                      .map(
                         (s) => ListTile(
                           dense: true,
                           title: Text(s.title ?? s.language ?? 'Piste ${s.id}'),
-                          trailing: current.subtitle.id == s.id ? const Icon(Icons.check, size: 18) : null,
+                          trailing: current.subtitle.id == s.id
+                              ? const Icon(Icons.check, size: 18)
+                              : null,
                           onTap: () {
                             _player.setSubtitleTrack(s);
                             Navigator.pop(ctx);
@@ -363,7 +418,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           SnackBar(content: Text('Épisode $targetNumber indisponible')),
         );
       } else {
-        setState(() => _errorText = 'Épisode suivant ($targetNumber) indisponible pour le moment.');
+        setState(
+          () => _errorText =
+              'Épisode suivant ($targetNumber) indisponible pour le moment.',
+        );
       }
       _advancing = false;
       return;
@@ -391,14 +449,30 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(_current.title),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(_current.title, overflow: TextOverflow.ellipsis),
+            ),
+            if (widget.isDubbed || _current.isDubbed)
+              Tooltip(
+                message: 'Traduction vocale (doublage)',
+                child: const Padding(
+                  padding: EdgeInsets.only(left: 8),
+                  child: Icon(Icons.record_voice_over, size: 20),
+                ),
+              ),
+          ],
+        ),
         actions: [
           IconButton(
             icon: Icon(
               _autoPlay ? Icons.play_circle : Icons.play_circle_outline,
               color: _autoPlay ? Theme.of(context).colorScheme.primary : null,
             ),
-            tooltip: _autoPlay ? 'Lecture auto : activée' : 'Lecture auto : désactivée',
+            tooltip: _autoPlay
+                ? 'Lecture auto : activée'
+                : 'Lecture auto : désactivée',
             onPressed: () => setState(() => _autoPlay = !_autoPlay),
           ),
           IconButton(
@@ -413,7 +487,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
           Expanded(
             child: Stack(
               children: [
-                Center(child: Video(controller: _controller, fill: Colors.black)),
+                Center(
+                  child: Video(controller: _controller, fill: Colors.black),
+                ),
                 if (_loading) const Center(child: CircularProgressIndicator()),
                 if (_errorText != null)
                   Positioned(
@@ -424,7 +500,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       color: Colors.black87,
                       child: Padding(
                         padding: const EdgeInsets.all(12),
-                        child: Text(_errorText!, style: const TextStyle(color: Colors.white)),
+                        child: Text(
+                          _errorText!,
+                          style: const TextStyle(color: Colors.white),
+                        ),
                       ),
                     ),
                   ),

@@ -56,6 +56,41 @@ void main() {
     expect(ep.title, 'Épisode 7');
   });
 
+  group('Episode', () {
+    test('titre par défaut et titre personnalisé', () {
+      expect(const Episode(number: 3, url: 'u').title, 'Épisode 3');
+      expect(
+        const Episode(
+          number: 3,
+          url: 'u',
+          customTitle: 'Épisode 3 Doublage VF',
+        ).title,
+        'Épisode 3 Doublage VF',
+      );
+    });
+
+    test('détecte la traduction vocale (doublage / doublé)', () {
+      expect(
+        const Episode(
+          number: 1,
+          url: 'u',
+          customTitle: 'Doublage français',
+        ).isDubbed,
+        isTrue,
+      );
+      expect(isDubbedText('Version DOUBLÉE'), isTrue);
+      expect(const Episode(number: 1, url: 'u').isDubbed, isFalse);
+      expect(
+        const Episode(
+          number: 1,
+          url: 'u',
+          customTitle: 'Épisode 1 VOSTFR',
+        ).isDubbed,
+        isFalse,
+      );
+    });
+  });
+
   group('NartodramaService.withDefaultLang', () {
     tearDown(() {
       AppSettings.instance.siteLang.value = 'fr-FR';

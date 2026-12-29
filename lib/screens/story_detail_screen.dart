@@ -69,7 +69,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   }
 
   Future<void> _loadDownloads() async {
-    final map = await OfflineDownloadService.instance.downloadedForStory(_story.url);
+    final map = await OfflineDownloadService.instance.downloadedForStory(
+      _story.url,
+    );
     if (mounted) setState(() => _downloadedEps = map);
   }
 
@@ -89,7 +91,8 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString().replaceFirst('Exception: ', '');
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Épisode $number : $msg')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Épisode $number : $msg')));
     }
   }
 
@@ -100,8 +103,14 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         title: const Text('Supprimer le téléchargement ?'),
         content: Text('L’épisode $number ne sera plus disponible hors-ligne.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Supprimer')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Supprimer'),
+          ),
         ],
       ),
     );
@@ -111,12 +120,16 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
   }
 
   Widget _buildOfflineAction(int number) {
-    final active = OfflineDownloadService.instance.activeFor(_story.url, number);
+    final active = OfflineDownloadService.instance.activeFor(
+      _story.url,
+      number,
+    );
     if (active != null) {
       return Tooltip(
         message: 'Annuler le téléchargement',
         child: InkWell(
-          onTap: () => OfflineDownloadService.instance.cancel(_story.url, number),
+          onTap: () =>
+              OfflineDownloadService.instance.cancel(_story.url, number),
           borderRadius: BorderRadius.circular(24),
           child: SizedBox(
             width: 40,
@@ -155,7 +168,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (count > 0 && _story.episodeCount == null) {
       final fresh = await DatabaseService.instance.getStory(_story.url);
       if (fresh?.episodeCount != null && mounted) {
-        setState(() => _story = _story.copyWith(episodeCount: fresh!.episodeCount));
+        setState(
+          () => _story = _story.copyWith(episodeCount: fresh!.episodeCount),
+        );
       }
     }
     _loadTaxonomy();
@@ -228,14 +243,18 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
         await _loadEpisodes();
       }
       final stored = await DatabaseService.instance.loadEpisodes(_story.url);
-      final n = stored.length > _episodes.length ? stored.length : _episodes.length;
+      final n = stored.length > _episodes.length
+          ? stored.length
+          : _episodes.length;
       if (n > 0) {
         if (mounted && _episodes.isEmpty) setState(() => _episodes = stored);
         await _exportM3u(silent: true);
       }
       await NotificationService.show(
         title: n > 0 ? 'Favori prêt : ${_story.title}' : 'Favori ajouté',
-        body: n > 0 ? '$n épisodes récupérés.' : 'Impossible de récupérer les épisodes pour le moment.',
+        body: n > 0
+            ? '$n épisodes récupérés.'
+            : 'Impossible de récupérer les épisodes pour le moment.',
       );
     }
   }
@@ -250,14 +269,16 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       description: force
           ? (s.description ?? _story.description ?? '')
           : (_story.description != null && _story.description!.isNotEmpty
-              ? _story.description
-              : (s.description ?? _story.description ?? '')),
+                ? _story.description
+                : (s.description ?? _story.description ?? '')),
       tags: tagSet.toList(),
       episodeCount: s.episodeCount ?? _story.episodeCount,
       imageUrl: (s.imageUrl.isNotEmpty && (_story.imageUrl.isEmpty || force))
           ? s.imageUrl
           : _story.imageUrl,
-      title: (s.title.isNotEmpty && (_story.title.isEmpty || force)) ? s.title : _story.title,
+      title: (s.title.isNotEmpty && (_story.title.isEmpty || force))
+          ? s.title
+          : _story.title,
     );
     await DatabaseService.instance.saveTaxonomy('tag', detail.tags);
     await DatabaseService.instance.saveTaxonomy('genre', detail.genres);
@@ -365,6 +386,10 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     }
   }
 
+  bool get _isStoryDubbed =>
+      isDubbedText(_story.title) ||
+      _story.url.toLowerCase().contains('doublage');
+
   Future<void> _openPlayer(Episode ep) async {
     final navigator = Navigator.of(context);
     await WatchedService.markWatched(ep.url);
@@ -377,6 +402,7 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
           playlist: _episodes,
           seriesUrl: _story.url,
           episodeCount: _story.episodeCount,
+          isDubbed: _isStoryDubbed,
         ),
       ),
     );
@@ -401,7 +427,10 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     if (ep != null) {
       await _openPlayer(ep);
     } else if (mounted) {
-      setState(() => _error = 'Épisode $number temporairement indisponible sur le site.');
+      setState(
+        () =>
+            _error = 'Épisode $number temporairement indisponible sur le site.',
+      );
     }
   }
 
@@ -533,274 +562,308 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
     return GestureDetector(
       onHorizontalDragEnd: _onHorizontalDragEnd,
       child: Scaffold(
-      appBar: AppBar(
-        leading: widget.onClose != null
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: widget.onClose,
-              )
-            : null,
-        title: Text(_story.title),
-        actions: [
-          IconButton(
-            icon: _refreshingAll
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.refresh),
-            tooltip: 'Mettre à jour les données et les épisodes',
-            onPressed: _refreshingAll ? null : _refreshAll,
-          ),
-          IconButton(
-            icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
-            tooltip: _isFavorite
-                ? 'Retirer des favoris'
-                : 'Ajouter aux favoris',
-            onPressed: _toggleFavorite,
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: _refreshAll,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
-                  child: Image.network(
-                    _story.imageUrl,
-                    height: 240,
-                    fit: BoxFit.cover,
-                    errorBuilder: (c, e, st) => const SizedBox(
-                      height: 240,
-                      child: Icon(Icons.broken_image_outlined, size: 48),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(_story.title, style: Theme.of(context).textTheme.titleLarge),
-              if (!_loadingDetail &&
-                  (_taxonomy['tag']?.isEmpty ?? true) &&
-                  (_taxonomy['genre']?.isEmpty ?? true))
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    'Tags et genres non renseignés sur le site',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
-                  ),
-                ),
-              for (final entry in {
-                'tag': 'Tags',
-                'genre': 'Genres',
-                'provider': 'Fournisseur',
-              }.entries)
-                if (_taxonomy[entry.key]?.isNotEmpty ?? false) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    entry.value,
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      for (final name in _taxonomy[entry.key]!)
-                        Chip(label: Text(entry.key == 'tag' ? '#$name' : name)),
-                    ],
-                  ),
-                ],
-              const SizedBox(height: 12),
-              if (_loadingDetail)
-                const Center(child: CircularProgressIndicator())
-              else if (_story.description != null &&
-                  _story.description!.isNotEmpty)
-                Text(_story.description!),
-              if (_progress != null && (_progress!['episode'] ?? 0) > 0) ...[
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: _loadingEpisode != null
-                      ? null
-                      : () => _resumePlayback(_progress!['episode']!),
-                  icon: const Icon(Icons.play_arrow),
-                  label: Text(
-                    'Reprendre l’épisode ${_progress!['episode']}'
-                    '${(_progress!['position'] ?? 0) > 0 ? ' (${_formatPosition(_progress!['position']!)})' : ''}',
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Text(
-                    _story.episodeCount != null
-                        ? '${_story.episodeCount} épisodes'
-                        : 'Nombre d’épisodes inconnu',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const Spacer(),
-                  if (_loadingCount)
-                    const SizedBox(
-                      width: 24,
-                      height: 24,
+        appBar: AppBar(
+          leading: widget.onClose != null
+              ? IconButton(
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: widget.onClose,
+                )
+              : null,
+          title: Text(_story.title),
+          actions: [
+            IconButton(
+              icon: _refreshingAll
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  else
-                    IconButton(
-                      icon: const Icon(Icons.refresh, size: 20),
-                      tooltip: 'Mettre à jour le nombre d’épisodes',
-                      onPressed: _refreshEpisodeCount,
-                    ),
-                ],
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                Text(_error!, style: const TextStyle(color: Colors.red)),
-                if (_failedEpisode != null) ...[
-                  const SizedBox(height: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => _openEpisodeOnSite(_failedEpisode!),
-                      icon: const Icon(Icons.open_in_browser, size: 18),
-                      label: Text(
-                        'Ouvrir l’épisode $_failedEpisode sur le site',
+                  : const Icon(Icons.refresh),
+              tooltip: 'Mettre à jour les données et les épisodes',
+              onPressed: _refreshingAll ? null : _refreshAll,
+            ),
+            IconButton(
+              icon: Icon(_isFavorite ? Icons.star : Icons.star_border),
+              tooltip: _isFavorite
+                  ? 'Retirer des favoris'
+                  : 'Ajouter aux favoris',
+              onPressed: _toggleFavorite,
+            ),
+          ],
+        ),
+        body: RefreshIndicator(
+          onRefresh: _refreshAll,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image.network(
+                      _story.imageUrl,
+                      height: 240,
+                      fit: BoxFit.cover,
+                      errorBuilder: (c, e, st) => const SizedBox(
+                        height: 240,
+                        child: Icon(Icons.broken_image_outlined, size: 48),
                       ),
                     ),
                   ),
-                ],
-              ],
-              const SizedBox(height: 24),
-              if (_loadingEpisodes) ...[
-                if (_episodeTotal > 0)
-                  LinearProgressIndicator(value: _episodeDone / _episodeTotal)
-                else
-                  const LinearProgressIndicator(),
-                const SizedBox(height: 4),
+                ),
+                const SizedBox(height: 16),
                 Text(
-                  _episodeTotal > 0
-                      ? '$_episodeDone / $_episodeTotal (${(_episodeDone * 100 ~/ _episodeTotal)}%)'
-                      : 'Récupération…',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall,
+                  _story.title,
+                  style: Theme.of(context).textTheme.titleLarge,
                 ),
-                const SizedBox(height: 12),
-              ],
-              if (episodeCount == 0 && !_loadingEpisodes)
-                FilledButton.icon(
-                  onPressed: _loadEpisodes,
-                  icon: const Icon(Icons.download),
-                  label: const Text('Charger les épisodes'),
-                ),
-              if (episodeCount > 0) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8),
-                      child: Text(
-                        'Épisodes',
-                        style: Theme.of(context).textTheme.titleMedium,
+                if (!_loadingDetail &&
+                    (_taxonomy['tag']?.isEmpty ?? true) &&
+                    (_taxonomy['genre']?.isEmpty ?? true))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      'Tags et genres non renseignés sur le site',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
                       ),
                     ),
+                  ),
+                for (final entry in {
+                  'tag': 'Tags',
+                  'genre': 'Genres',
+                  'provider': 'Fournisseur',
+                }.entries)
+                  if (_taxonomy[entry.key]?.isNotEmpty ?? false) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      entry.value,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    const SizedBox(height: 4),
                     Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
                       children: [
-                        if (_episodes.isNotEmpty)
-                          TextButton.icon(
-                            onPressed: () => _exportM3u(),
-                            icon: const Icon(Icons.playlist_play, size: 18),
-                            label: const Text('M3U'),
-                          ),
-                        if (_loadingEpisodes)
-                          TextButton.icon(
-                            onPressed: () {
-                              _cancelled = true;
-                              NartodramaService.cancelExtract();
-                            },
-                            icon: const Icon(Icons.stop, size: 18),
-                            label: const Text('Stopper'),
-                          )
-                        else if (_episodes.length < episodeCount)
-                          TextButton.icon(
-                            onPressed: _loadingEpisode != null
-                                ? null
-                                : _loadEpisodes,
-                            icon: const Icon(Icons.download, size: 18),
-                            label: const Text('Tout charger'),
+                        for (final name in _taxonomy[entry.key]!)
+                          Chip(
+                            label: Text(entry.key == 'tag' ? '#$name' : name),
                           ),
                       ],
                     ),
                   ],
-                ),
+                const SizedBox(height: 12),
+                if (_loadingDetail)
+                  const Center(child: CircularProgressIndicator())
+                else if (_story.description != null &&
+                    _story.description!.isNotEmpty)
+                  Text(_story.description!),
+                if (_progress != null && (_progress!['episode'] ?? 0) > 0) ...[
+                  const SizedBox(height: 16),
+                  FilledButton.icon(
+                    onPressed: _loadingEpisode != null
+                        ? null
+                        : () => _resumePlayback(_progress!['episode']!),
+                    icon: const Icon(Icons.play_arrow),
+                    label: Text(
+                      'Reprendre l’épisode ${_progress!['episode']}'
+                      '${(_progress!['position'] ?? 0) > 0 ? ' (${_formatPosition(_progress!['position']!)})' : ''}',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 8),
-                ListView.separated(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: episodeCount,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (ctx, i) {
-                    final number = i + 1;
-                    final ep = _episodes
-                        .where((e) => e.number == number)
-                        .firstOrNull;
-                    final isDownloaded = _downloadedEps.containsKey(number);
-                    final watched = ep != null && _watched.contains(ep.url);
-                    return ListTile(
-                      leading: watched
-                          ? const CircleAvatar(
-                              backgroundColor: Colors.green,
-                              child: Icon(Icons.check, color: Colors.white),
-                            )
-                          : CircleAvatar(child: Text('$number')),
-                      title: Text(
-                        'Épisode $number',
-                        style: TextStyle(
-                          color: watched ? Colors.grey : null,
-                          decoration: watched ? TextDecoration.lineThrough : null,
+                Row(
+                  children: [
+                    Text(
+                      _story.episodeCount != null
+                          ? '${_story.episodeCount} épisodes'
+                          : 'Nombre d’épisodes inconnu',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const Spacer(),
+                    if (_loadingCount)
+                      const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    else
+                      IconButton(
+                        icon: const Icon(Icons.refresh, size: 20),
+                        tooltip: 'Mettre à jour le nombre d’épisodes',
+                        onPressed: _refreshEpisodeCount,
+                      ),
+                  ],
+                ),
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_error!, style: const TextStyle(color: Colors.red)),
+                  if (_failedEpisode != null) ...[
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => _openEpisodeOnSite(_failedEpisode!),
+                        icon: const Icon(Icons.open_in_browser, size: 18),
+                        label: Text(
+                          'Ouvrir l’épisode $_failedEpisode sur le site',
                         ),
                       ),
-                      subtitle: isDownloaded ? const Text('Téléchargé', style: TextStyle(fontSize: 12)) : null,
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
+                    ),
+                  ],
+                ],
+                const SizedBox(height: 24),
+                if (_loadingEpisodes) ...[
+                  if (_episodeTotal > 0)
+                    LinearProgressIndicator(value: _episodeDone / _episodeTotal)
+                  else
+                    const LinearProgressIndicator(),
+                  const SizedBox(height: 4),
+                  Text(
+                    _episodeTotal > 0
+                        ? '$_episodeDone / $_episodeTotal (${(_episodeDone * 100 ~/ _episodeTotal)}%)'
+                        : 'Récupération…',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                if (episodeCount == 0 && !_loadingEpisodes)
+                  FilledButton.icon(
+                    onPressed: _loadEpisodes,
+                    icon: const Icon(Icons.download),
+                    label: const Text('Charger les épisodes'),
+                  ),
+                if (episodeCount > 0) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Text(
+                          'Épisodes',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ),
+                      Wrap(
                         children: [
-                          _buildOfflineAction(number),
-                          if (_loadingEpisode == number && !_downloadedEps.containsKey(number))
-                            const SizedBox(
-                              width: 32,
-                              height: 32,
-                              child: Padding(
-                                padding: EdgeInsets.all(8),
-                                child: CircularProgressIndicator(strokeWidth: 2),
-                              ),
+                          if (_episodes.isNotEmpty)
+                            TextButton.icon(
+                              onPressed: () => _exportM3u(),
+                              icon: const Icon(Icons.playlist_play, size: 18),
+                              label: const Text('M3U'),
+                            ),
+                          if (_loadingEpisodes)
+                            TextButton.icon(
+                              onPressed: () {
+                                _cancelled = true;
+                                NartodramaService.cancelExtract();
+                              },
+                              icon: const Icon(Icons.stop, size: 18),
+                              label: const Text('Stopper'),
                             )
-                          else
-                            IconButton(
-                              icon: const Icon(Icons.play_arrow),
-                              tooltip: 'Regarder',
-                              onPressed: () => _resumePlayback(number),
+                          else if (_episodes.length < episodeCount)
+                            TextButton.icon(
+                              onPressed: _loadingEpisode != null
+                                  ? null
+                                  : _loadEpisodes,
+                              icon: const Icon(Icons.download, size: 18),
+                              label: const Text('Tout charger'),
                             ),
                         ],
                       ),
-                      onTap: () => _resumePlayback(number),
-                    );
-                  },
-                ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ListView.separated(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: episodeCount,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (ctx, i) {
+                      final number = i + 1;
+                      final ep = _episodes
+                          .where((e) => e.number == number)
+                          .firstOrNull;
+                      final isDownloaded = _downloadedEps.containsKey(number);
+                      final watched = ep != null && _watched.contains(ep.url);
+                      return ListTile(
+                        leading: watched
+                            ? const CircleAvatar(
+                                backgroundColor: Colors.green,
+                                child: Icon(Icons.check, color: Colors.white),
+                              )
+                            : CircleAvatar(child: Text('$number')),
+                        title: Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                ep?.title ?? 'Épisode $number',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: watched ? Colors.grey : null,
+                                  decoration: watched
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            if ((ep?.isDubbed ?? false) || _isStoryDubbed)
+                              Tooltip(
+                                message: 'Traduction vocale (doublage)',
+                                child: const Padding(
+                                  padding: EdgeInsets.only(left: 6),
+                                  child: Icon(
+                                    Icons.record_voice_over,
+                                    size: 18,
+                                    color: Colors.teal,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        subtitle: isDownloaded
+                            ? const Text(
+                                'Téléchargé',
+                                style: TextStyle(fontSize: 12),
+                              )
+                            : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _buildOfflineAction(number),
+                            if (_loadingEpisode == number &&
+                                !_downloadedEps.containsKey(number))
+                              const SizedBox(
+                                width: 32,
+                                height: 32,
+                                child: Padding(
+                                  padding: EdgeInsets.all(8),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              )
+                            else
+                              IconButton(
+                                icon: const Icon(Icons.play_arrow),
+                                tooltip: 'Regarder',
+                                onPressed: () => _resumePlayback(number),
+                              ),
+                          ],
+                        ),
+                        onTap: () => _resumePlayback(number),
+                      );
+                    },
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
-      ),
       ),
     );
   }
