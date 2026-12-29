@@ -48,6 +48,7 @@ class _MainScreenState extends State<MainScreen> {
               if (selectedStory != null)
                 Positioned.fill(
                   child: StoryDetailScreen(
+                    key: ValueKey(selectedStory.url),
                     story: selectedStory,
                     onClose: () => selectedStoryNotifier.value = null,
                   ),

@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../models/story.dart';
 import 'database_service.dart';
-import 'nartodrama_service.dart';
 import 'story_navigation.dart';
 
 String canonicalStoryUrl(String raw) {
@@ -122,17 +121,13 @@ class ShareLinkService {
       }
     }
 
-    Story story;
-    try {
-      final detail = await NartodramaService.fetchStoryDetail(storyUrl);
-      story = detail.story.copyWith(url: storyUrl);
-    } catch (_) {
-      final readable = slug
-          .split('-')
-          .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
-          .join(' ');
-      story = Story(title: readable, imageUrl: '', url: storyUrl);
-    }
+    // Ouvre immédiatement un titre provisoire lisible : StoryDetailScreen charge
+    // et sauvegarde lui-même les vraies infos (titre, affiche, nb épisodes, tags).
+    final readable = slug
+        .split('-')
+        .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+    final story = Story(title: readable, imageUrl: '', url: storyUrl);
     await DatabaseService.instance.upsertStory(null, story);
     await DatabaseService.instance.addRecent(story.url);
     selectedStoryNotifier.value = story;

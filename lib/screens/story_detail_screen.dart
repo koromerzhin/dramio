@@ -279,7 +279,9 @@ class _StoryDetailScreenState extends State<StoryDetailScreen> {
       imageUrl: (s.imageUrl.isNotEmpty && (_story.imageUrl.isEmpty || force))
           ? s.imageUrl
           : _story.imageUrl,
-      title: (s.title.isNotEmpty && (_story.title.isEmpty || force))
+      title:
+          (s.title.isNotEmpty &&
+              (_story.title.isEmpty || _story.imageUrl.isEmpty || force))
           ? s.title
           : _story.title,
     );
