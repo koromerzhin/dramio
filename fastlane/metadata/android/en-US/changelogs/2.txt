@@ -1,0 +1,1 @@
+Initial public release: local catalogue, search, favorites with new-episode notifications, offline downloads, player and M3U playlists.

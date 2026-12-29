@@ -1,0 +1,1 @@
+Première version publique : catalogue local, recherche, favoris avec notifications de nouveaux épisodes, téléchargements hors-ligne, lecteur et listes M3U.

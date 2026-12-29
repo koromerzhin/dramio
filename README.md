@@ -125,3 +125,9 @@ Au push du tag `vX.Y.Z` sur GitHub, `release.yml` compile et publie automatiquem
 ## Remarque
 
 Les vidéos sont sous droits d’auteur : respecter les conditions d’utilisation de [nartodrama.com](https://nartodrama.com) et la législation en vigueur. Cette application est un client non officiel et n’est pas affiliée au site.
+
+## Licence
+
+Dramio est distribué sous licence **GPL-3.0-only** — voir le fichier [LICENSE](LICENSE).
+
+Client indépendant non affilié à `nartodrama.com` : l’application dépend d’un service réseau tiers (`NonFreeNet`).

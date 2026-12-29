@@ -1,0 +1,12 @@
+Dramio est un client Android libre et open source pour parcourir et regarder les dramas de nartodrama.com.
+
+Fonctionnalités :
+• Catalogue local SQLite de milliers de dramas, recherche et filtres par genre, tag ou fournisseur
+• Favoris avec notifications en arrière-plan lors de la sortie de nouveaux épisodes
+• Lecture vidéo dans un lecteur media_kit avec lecture automatique de l’épisode suivant et reprise de progression
+• Téléchargements hors-ligne (MP4 et HLS) pour regarder sans connexion
+• Tags, genres et nombres d’épisodes sauvegardés en base locale
+• Export et lecture de listes de lecture M3U
+• Partage des histoires par liens et QR codes
+
+Remarque : Dramio dépend du service réseau tiers nartodrama.com pour trouver et récupérer les flux vidéo (anti-fonctionnalité NonFreeNet). Dramio est un client indépendant et n’est pas affilié à nartodrama.com. Aucune vidéo n’est hébergée ou incluse dans cette application.
