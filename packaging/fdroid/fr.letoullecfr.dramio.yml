@@ -3,7 +3,6 @@ AntiFeatures:
     en-US: Depends on nartodrama.com, a non-libre network service, to find and retrieve video streams.
     fr-FR: Dépend du service réseau non libre nartodrama.com pour trouver et récupérer les flux vidéo.
 Categories:
-  - Internet
   - Multimedia
   - Online Media Player
 License: GPL-3.0-only
