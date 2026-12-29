@@ -15,7 +15,7 @@ Flutter app (Linux/Windows/Android) to browse nartodrama.com dramas and play epi
 export PATH="/home/koromerzhin/flutter/bin:$PATH"
 flutter pub get
 flutter analyze
-flutter build linux          # output: build/linux/x64/release/bundle/showdrama
+flutter build linux          # output: build/linux/x64/release/bundle/dramio
 flutter run -d linux
 
 npm run release          # release-it : incrémente pubspec.yaml (versionCode inclus), commit/tag v*, push → déclenche la release GitHub Actions
