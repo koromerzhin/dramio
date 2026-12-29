@@ -6,15 +6,25 @@ import 'package:media_kit_video/media_kit_video.dart';
 
 import '../models/episode.dart';
 import '../services/app_settings.dart';
+import '../services/database_service.dart';
+import '../services/episode_cache_service.dart';
+import '../services/nartodrama_service.dart';
 import '../services/progress_service.dart';
 import '../services/watched_service.dart';
 
 class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key, required this.episode, required this.playlist, this.seriesUrl});
+  const PlayerScreen({
+    super.key,
+    required this.episode,
+    required this.playlist,
+    this.seriesUrl,
+    this.episodeCount,
+  });
 
   final Episode episode;
   final List<Episode> playlist;
   final String? seriesUrl;
+  final int? episodeCount;
 
   @override
   State<PlayerScreen> createState() => _PlayerScreenState();
@@ -23,22 +33,73 @@ class PlayerScreen extends StatefulWidget {
 class _PlayerScreenState extends State<PlayerScreen> {
   late final Player _player;
   late final VideoController _controller;
+  late List<Episode> _playlist;
   late int _index;
   bool _loading = false;
+  bool _advancing = false;
+  bool _autoPlay = true;
+  bool _errorRetried = false;
+  String? _errorText;
   StreamSubscription<Tracks>? _tracksSub;
+  StreamSubscription<bool>? _completedSub;
+  StreamSubscription<String>? _errorSub;
 
   @override
   void initState() {
     super.initState();
-    _index = widget.playlist.indexWhere((e) => e.number == widget.episode.number);
-    if (_index < 0) _index = 0;
+    _playlist = _dedupeSort(widget.playlist);
+    _index = _playlist.indexWhere((e) => e.number == widget.episode.number);
+    if (_index < 0) {
+      _playlist = _dedupeSort([..._playlist, widget.episode]);
+      _index = _playlist.indexWhere((e) => e.number == widget.episode.number);
+    }
     _player = Player();
     _controller = VideoController(_player);
-    WatchedService.markWatched(widget.episode.url);
+    _completedSub = _player.stream.completed.listen((done) {
+      if (done && mounted && _autoPlay && !_advancing) {
+        _next(auto: true);
+      }
+    });
+    _errorSub = _player.stream.error.listen((_) {
+      if (mounted && !_loading && !_errorRetried && widget.seriesUrl != null) {
+        _retryWithFreshUrl();
+      }
+    });
+    _hydratePlaylistFromDb();
     _openCurrent();
   }
 
-  Episode get _current => widget.playlist[_index];
+  List<Episode> _dedupeSort(List<Episode> list) {
+    final byNum = <int, Episode>{for (final e in list) e.number: e};
+    return byNum.values.toList()..sort((a, b) => a.number.compareTo(b.number));
+  }
+
+  Future<void> _hydratePlaylistFromDb() async {
+    final url = widget.seriesUrl;
+    if (url == null) return;
+    final cached = await DatabaseService.instance.loadEpisodes(url);
+    if (!mounted || cached.isEmpty) return;
+    final currentNumber = _current.number;
+    setState(() {
+      _playlist = _dedupeSort([...cached, ..._playlist]);
+      _index = _playlist.indexWhere((e) => e.number == currentNumber);
+    });
+  }
+
+  void _mergeEpisode(Episode ep) {
+    if (!mounted) return;
+    setState(() {
+      _playlist = _dedupeSort([..._playlist.where((e) => e.number != ep.number), ep]);
+      _index = _playlist.indexWhere((e) => e.number == ep.number);
+    });
+  }
+
+  Episode get _current => _playlist[_index];
+
+  bool get _hasNext =>
+      _index < _playlist.length - 1 ||
+      (widget.seriesUrl != null &&
+          (widget.episodeCount == null || _current.number < widget.episodeCount!));
 
   void _listenForDefaults() {
     _tracksSub?.cancel();
@@ -84,18 +145,80 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Future<void> _openCurrent() async {
-    setState(() => _loading = true);
+    final ep = _current;
+    setState(() {
+      _loading = true;
+      _errorText = null;
+      _errorRetried = false;
+    });
     _listenForDefaults();
     try {
-      await _player.open(Media(_current.url));
+      if (widget.seriesUrl != null) {
+        await EpisodeCacheService.saveOne(widget.seriesUrl!, ep);
+        await WatchedService.markWatched(ep.url);
+      }
+      await _player.open(Media(ep.url));
       if (widget.seriesUrl != null) {
         final p = await ProgressService.load(widget.seriesUrl!);
-        if (p != null && p['episode'] == _current.number && (p['position'] ?? 0) > 0) {
+        if (mounted && p != null && p['episode'] == ep.number && (p['position'] ?? 0) > 0) {
           await _player.seek(Duration(seconds: p['position']!));
         }
       }
+    } catch (_) {
+      if (mounted && widget.seriesUrl != null) {
+        await _retryWithFreshUrl();
+      } else if (mounted) {
+        setState(() => _errorText = 'Impossible de lire cet épisode.');
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _retryWithFreshUrl() async {
+    final url = widget.seriesUrl;
+    if (url == null || _errorRetried) return;
+    _errorRetried = true;
+    final number = _current.number;
+    setState(() => _loading = true);
+    try {
+      final found = await NartodramaService.extract(url, episodeNumber: number);
+      if (!mounted || found.isEmpty) return;
+      final fresh = found.first;
+      await EpisodeCacheService.saveOne(url, fresh);
+      if (!mounted) return;
+      _mergeEpisode(fresh);
+      await _openCurrent();
+    } catch (_) {
+      if (mounted) setState(() => _errorText = 'Lien vidéo indisponible pour l’épisode $number.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Cherche l'épisode dans la liste, puis dans le cache SQLite, puis sur le site.
+  Future<Episode?> _resolveEpisode(int number) async {
+    for (final e in _playlist) {
+      if (e.number == number && e.url.isNotEmpty) return e;
+    }
+    final seriesUrl = widget.seriesUrl;
+    if (seriesUrl == null) return null;
+    final cached = await DatabaseService.instance.loadEpisodes(seriesUrl);
+    for (final e in cached) {
+      if (e.number == number && e.url.isNotEmpty) {
+        _mergeEpisode(e);
+        return e;
+      }
+    }
+    try {
+      final found = await NartodramaService.extract(seriesUrl, episodeNumber: number);
+      if (found.isEmpty) return null;
+      final ep = found.first;
+      await EpisodeCacheService.saveOne(seriesUrl, ep);
+      _mergeEpisode(ep);
+      return ep;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -175,32 +298,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _saveProgress() async {
     if (widget.seriesUrl == null) return;
-    await ProgressService.save(
-      widget.seriesUrl!,
-      _current.number,
-      _player.state.position.inSeconds,
-    );
+    final pos = _player.state.position.inSeconds;
+    if (pos <= 0) return;
+    await ProgressService.save(widget.seriesUrl!, _current.number, pos);
   }
 
-  void _prev() {
-    if (_index > 0) {
-      _saveProgress();
-      setState(() => _index--);
-      _openCurrent();
+  Future<void> _prev() async {
+    if (_index == 0 || _advancing) return;
+    _advancing = true;
+    await _saveProgress();
+    if (!mounted) return;
+    setState(() => _index--);
+    if (widget.seriesUrl != null) {
+      await ProgressService.save(widget.seriesUrl!, _current.number, 0);
     }
+    await _openCurrent();
+    _advancing = false;
   }
 
-  void _next() {
-    if (_index < widget.playlist.length - 1) {
-      _saveProgress();
-      setState(() => _index++);
-      _openCurrent();
+  Future<void> _next({bool auto = false}) async {
+    if (_advancing || !_hasNext) return;
+    _advancing = true;
+    await _saveProgress();
+    final targetNumber = _index < _playlist.length - 1
+        ? _playlist[_index + 1].number
+        : _current.number + 1;
+    final ep = await _resolveEpisode(targetNumber);
+    if (!mounted) return;
+    if (ep == null) {
+      if (!auto) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Épisode $targetNumber indisponible')),
+        );
+      } else {
+        setState(() => _errorText = 'Épisode suivant ($targetNumber) indisponible pour le moment.');
+      }
+      _advancing = false;
+      return;
     }
+    if (widget.seriesUrl != null) {
+      await ProgressService.save(widget.seriesUrl!, ep.number, 0);
+    }
+    if (!mounted) return;
+    setState(() => _index = _playlist.indexWhere((e) => e.number == ep.number));
+    await _openCurrent();
+    _advancing = false;
   }
 
   @override
   void dispose() {
     _tracksSub?.cancel();
+    _completedSub?.cancel();
+    _errorSub?.cancel();
     _saveProgress();
     _player.dispose();
     super.dispose();
@@ -212,6 +361,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       appBar: AppBar(
         title: Text(_current.title),
         actions: [
+          IconButton(
+            icon: Icon(
+              _autoPlay ? Icons.play_circle : Icons.play_circle_outline,
+              color: _autoPlay ? Theme.of(context).colorScheme.primary : null,
+            ),
+            tooltip: _autoPlay ? 'Lecture auto : activée' : 'Lecture auto : désactivée',
+            onPressed: () => setState(() => _autoPlay = !_autoPlay),
+          ),
           IconButton(
             icon: const Icon(Icons.tune),
             tooltip: 'Qualité et sous-titres',
@@ -225,8 +382,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
             child: Stack(
               children: [
                 Center(child: Video(controller: _controller, fill: Colors.black)),
-                if (_loading)
-                  const Center(child: CircularProgressIndicator()),
+                if (_loading) const Center(child: CircularProgressIndicator()),
+                if (_errorText != null)
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 16,
+                    child: Card(
+                      color: Colors.black87,
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(_errorText!, style: const TextStyle(color: Colors.white)),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -239,9 +408,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   icon: const Icon(Icons.skip_previous),
                   onPressed: _index > 0 ? _prev : null,
                 ),
+                Text('${_index + 1} / ${_playlist.length}'),
                 IconButton(
                   icon: const Icon(Icons.skip_next),
-                  onPressed: _index < widget.playlist.length - 1 ? _next : null,
+                  onPressed: _hasNext && !_advancing ? () => _next() : null,
                 ),
               ],
             ),
