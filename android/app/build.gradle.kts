@@ -49,5 +49,5 @@ flutter {
 }
 
 dependencies {
-    implementation("androidx.work:work-runtime:2.9.1")
+    implementation("androidx.work:work-runtime:2.12.0")
 }
