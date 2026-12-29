@@ -15,7 +15,7 @@ void main() {
     final link = buildStoryShareLink(
       'https://nartodrama.com/detail/watch/fairy-tail?lang=fr-FR&from=home',
     );
-    expect(link, startsWith('dramio://story?'));
+    expect(link, 'dramio://story/fairy-tail');
     expect(
       extractStoryUrlFromShareLink(link),
       'https://nartodrama.com/detail/watch/fairy-tail?lang=fr-FR',
@@ -35,4 +35,30 @@ void main() {
       isNull,
     );
   });
+
+  test('legacy query link and bare slug still resolve', () {
+    expect(
+      extractStoryUrlFromShareLink(
+        'dramio://story?url=https%3A%2F%2Fnartodrama.com%2Fdetail%2Fwatch%2Fpoolboy%3Flang%3Dfr-FR',
+      ),
+      'https://nartodrama.com/detail/watch/poolboy?lang=fr-FR',
+    );
+    expect(
+      extractStoryUrlFromShareLink('dramio://poolboy'),
+      'https://nartodrama.com/detail/watch/poolboy?lang=fr-FR',
+    );
+  });
+
+  test(
+    'extractStoryUrlFromShareLink finds embedded dramio link in message',
+    () {
+      final link = buildStoryShareLink(
+        'https://nartodrama.com/detail/watch/poolboy?lang=fr-FR',
+      );
+      expect(
+        extractStoryUrlFromShareLink('Découvre ce drama : $link. À toi !'),
+        'https://nartodrama.com/detail/watch/poolboy?lang=fr-FR',
+      );
+    },
+  );
 }

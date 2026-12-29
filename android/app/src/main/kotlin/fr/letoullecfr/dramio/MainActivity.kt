@@ -32,9 +32,19 @@ class MainActivity : FlutterActivity() {
     private var pendingDeepLink: String? = null
     private var linkChannel: MethodChannel? = null
 
+    private fun linkCandidate(source: Intent?): String? {
+        if (source == null) return null
+        val raw = if (source.action == Intent.ACTION_SEND) {
+            source.getStringExtra(Intent.EXTRA_TEXT)
+        } else {
+            source.dataString
+        } ?: return null
+        val lower = raw.lowercase()
+        return if (lower.contains("dramio:") || lower.contains("nartodrama.com/detail/watch/")) raw else null
+    }
+
     private fun handleLinkIntent(source: Intent?) {
-        val data = source?.dataString ?: return
-        if (!data.startsWith("dramio://")) return
+        val data = linkCandidate(source) ?: return
         val ch = linkChannel
         if (ch != null) {
             ch.invokeMethod("onLink", data)
@@ -73,8 +83,8 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
-        val initialData = intent?.dataString
-        if (initialData != null && initialData.startsWith("dramio://")) {
+        val initialData = linkCandidate(intent)
+        if (initialData != null) {
             pendingDeepLink = initialData
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dramio/notifications").setMethodCallHandler { call, result ->

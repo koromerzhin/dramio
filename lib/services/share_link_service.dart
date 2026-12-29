@@ -16,6 +16,11 @@ String canonicalStoryUrl(String raw) {
 
 String buildStoryShareLink(String storyUrl) {
   final clean = canonicalStoryUrl(storyUrl);
+  final m = RegExp(r'/detail/watch/([^/?#]+)').firstMatch(clean);
+  final slug = m?.group(1);
+  if (slug != null && slug.isNotEmpty) {
+    return 'dramio://story/$slug';
+  }
   return Uri(
     scheme: 'dramio',
     host: 'story',
@@ -32,11 +37,16 @@ String? extractStoryUrlFromShareLink(String input) {
     if (target != null && RegExp(r'/detail/watch/[^/?#]+').hasMatch(target)) {
       return canonicalStoryUrl(target);
     }
-    final pathSlug = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : '';
-    if (uri.host == 'story' &&
-        pathSlug.isNotEmpty &&
-        uri.queryParameters['url'] == null) {
-      return canonicalStoryUrl('https://nartodrama.com/detail/watch/$pathSlug');
+    if (uri.host == 'story' && uri.pathSegments.isNotEmpty) {
+      final slug = uri.pathSegments.first.trim();
+      if (slug.isNotEmpty) {
+        return canonicalStoryUrl('https://nartodrama.com/detail/watch/$slug');
+      }
+    }
+    if (uri.host != 'story' && uri.host.isNotEmpty) {
+      return canonicalStoryUrl(
+        'https://nartodrama.com/detail/watch/${uri.host}',
+      );
     }
     return null;
   }
@@ -49,6 +59,14 @@ String? extractStoryUrlFromShareLink(String input) {
       caseSensitive: false,
     ).firstMatch(text);
     return canonicalStoryUrl(m!.group(0)!);
+  }
+  final dm = RegExp(
+    r'dramio://[^\s<>"»«]+',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (dm != null) {
+    final candidate = dm.group(0)!.replaceAll(RegExp(r'[.,;!?)]+$'), '');
+    if (candidate != text) return extractStoryUrlFromShareLink(candidate);
   }
   return null;
 }
