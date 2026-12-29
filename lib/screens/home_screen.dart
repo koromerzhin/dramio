@@ -23,9 +23,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 5, vsync: this)
+  late final TabController _tabs = TabController(length: 4, vsync: this)
     ..addListener(_onInnerTabChanged);
-  String _siteSearchQuery = '';
+  List<Story>? _siteResults;
+  bool _searchingSite = false;
   int get _pageSize => AppSettings.instance.catalogPageSize.value;
   int _page = 1;
   late int _visibleCount = _pageSize;
@@ -104,12 +105,16 @@ class _HomeScreenState extends State<HomeScreen>
 
   List<Story> get _filteredStories {
     final q = _query.trim().toLowerCase();
-    var base = _stories.where((s) {
-      if (_selectedGenre != null &&
+    final source = _siteResults ?? _stories;
+    final base = source.where((s) {
+      if (_siteResults == null &&
+          _selectedGenre != null &&
           !(_storyGenres[s.url]?.contains(_selectedGenre) ?? false)) {
         return false;
       }
-      if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) return false;
+      if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) {
+        return false;
+      }
       return true;
     });
     final list = base.toList();
@@ -126,7 +131,7 @@ class _HomeScreenState extends State<HomeScreen>
         break;
       case 'recent':
       default:
-        break; // garde l'ordre de la base (updated_at DESC)
+        break;
     }
     return list;
   }
@@ -276,6 +281,29 @@ class _HomeScreenState extends State<HomeScreen>
     selectedStoryNotifier.value = story;
   }
 
+  Future<void> _onCardLongPress(Story story, String url) async {
+    if (_siteResults == null) {
+      await _toggleFavoriteFromGrid(story);
+      return;
+    }
+    await toggleStoryFavorite(
+      context,
+      story,
+      onChanged: (fav) {
+        if (!mounted) return;
+        setState(() {
+          final list = _siteResults;
+          if (list != null) {
+            _siteResults = [
+              for (final s in list)
+                s.url == url ? s.copyWith(isFavorite: fav) : s,
+            ];
+          }
+        });
+      },
+    );
+  }
+
   Widget _buildPagedGrid() {
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -290,6 +318,28 @@ class _HomeScreenState extends State<HomeScreen>
         final totalPages = (filtered.length / _pageSize).ceil().clamp(1, 9999);
         return Column(
           children: [
+            if (_siteResults != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 2,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Résultats pour « ${_query.trim()} » (${_siteResults!.length})',
+                        style: Theme.of(ctx).textTheme.titleSmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _clearUnifiedSearch,
+                      child: const Text('Tout le catalogue'),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: GestureDetector(
                 onHorizontalDragEnd: (details) {
@@ -318,8 +368,10 @@ class _HomeScreenState extends State<HomeScreen>
                           controller: _scrollController,
                           stories: shownStories,
                           onTap: (i) => _openStory(shownStories[i]),
-                          onLongPress: (i) =>
-                              _toggleFavoriteFromGrid(shownStories[i]),
+                          onLongPress: (i) => _onCardLongPress(
+                            shownStories[i],
+                            shownStories[i].url,
+                          ),
                         ),
                 ),
               ),
@@ -343,11 +395,65 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  void _searchOnSite() {
+  Future<void> _runUnifiedSearch() async {
     final q = _query.trim();
-    if (q.isEmpty) return;
-    setState(() => _siteSearchQuery = q);
-    _tabs.animateTo(1);
+    if (q.isEmpty || _searchingSite) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() => _searchingSite = true);
+    try {
+      final favUrls = (await DatabaseService.instance.getFavorites())
+          .map((f) => f.url)
+          .toSet();
+      final site = await NartodramaService.searchStories(q);
+      if (!mounted || q != _query.trim()) {
+        return;
+      }
+      String keyOf(Story st) {
+        final m = RegExp(r'/detail/watch/([^?]+)').firstMatch(st.url);
+        if (m != null) {
+          return m.group(1)!;
+        }
+        return st.title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+      }
+
+      final keys = <String>{};
+      final dedup = <Story>[];
+      final localMatches = _stories.where(
+        (s) => s.title.toLowerCase().contains(q.toLowerCase()),
+      );
+      for (final st in [...localMatches, ...site]) {
+        if (keys.add(keyOf(st))) {
+          dedup.add(
+            favUrls.contains(st.url) ? st.copyWith(isFavorite: true) : st,
+          );
+        }
+      }
+      setState(() {
+        _siteResults = dedup;
+        _visibleCount = _pageSize.clamp(0, dedup.length).toInt();
+        _page = 1;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString());
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _searchingSite = false);
+      }
+    }
+  }
+
+  void _clearUnifiedSearch() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _siteResults = null;
+      _page = 1;
+      _visibleCount = _pageSize;
+    });
   }
 
   @override
@@ -401,11 +507,12 @@ class _HomeScreenState extends State<HomeScreen>
               builder: (ctx) => AlertDialog(
                 title: const Text('Astuces'),
                 content: const Text(
-                  "• Sous-onglets Catalogue / Recherche / Tags / Genres / Fournisseurs : tout est réuni ici.\n"
+                  "• Onglets Catalogue / Tags / Genres / Fournisseurs : tout est réuni ici.\n"
                   "• Appui long sur une carte : ajouter/retirer des favoris.\n"
                   "• Défiler vers le bas : charger plus d’histoires automatiquement.\n"
                   "• Tirer vers le bas : mettre à jour le catalogue.\n"
-                  "• Loupe / icône tri : filtrer par titre (ou lancer la recherche sur tout le site) et changer le tri.\n"
+                  "• Barre de recherche : filtre local instantané ; Entrée ou loupe = recherche aussi sur tout le site.\n"
+                  "• Icône tri : changer le tri du catalogue.\n"
                   "• Puces de genre : filtrer les milliers d’histoires du catalogue local.\n"
                   "• Glisser gauche/droite sur la barre du bas : changer d’onglet principal.",
                 ),
@@ -425,7 +532,6 @@ class _HomeScreenState extends State<HomeScreen>
           tabAlignment: TabAlignment.start,
           tabs: const [
             Tab(text: 'Catalogue'),
-            Tab(text: 'Recherche'),
             Tab(text: 'Tags'),
             Tab(text: 'Genres'),
             Tab(text: 'Fournisseurs'),
@@ -436,10 +542,9 @@ class _HomeScreenState extends State<HomeScreen>
         controller: _tabs,
         children: [
           _buildCatalogueTab(),
-          SearchSiteTab(query: _siteSearchQuery),
-          TagsExplorerTab(active: _tabs.index == 2),
-          GenresExplorerTab(active: _tabs.index == 3),
-          ProvidersExplorerTab(active: _tabs.index == 4),
+          TagsExplorerTab(active: _tabs.index == 1),
+          GenresExplorerTab(active: _tabs.index == 2),
+          ProvidersExplorerTab(active: _tabs.index == 3),
         ],
       ),
     );
@@ -454,45 +559,51 @@ class _HomeScreenState extends State<HomeScreen>
           child: TextField(
             controller: _searchController,
             decoration: InputDecoration(
-              hintText: 'Filtrer par titre dans le catalogue…',
-              prefixIcon: const Icon(Icons.search),
+              hintText: 'Rechercher un titre (Entrée = recherche site)…',
+              prefixIcon: IconButton(
+                icon: _searchingSite
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.search),
+                tooltip: 'Rechercher aussi sur tout le site',
+                onPressed: _searchingSite ? null : _runUnifiedSearch,
+              ),
               isDense: true,
               border: const OutlineInputBorder(),
               suffixIcon: _query.isEmpty
                   ? null
                   : IconButton(
                       icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() {
-                          _query = '';
-                          _page = 1;
-                          _visibleCount = _pageSize;
-                        });
-                      },
+                      tooltip: 'Effacer',
+                      onPressed: _clearUnifiedSearch,
                     ),
             ),
-            onSubmitted: (_) => _searchOnSite(),
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _runUnifiedSearch(),
             onChanged: (v) => setState(() {
               _query = v;
+              _siteResults = null;
               _page = 1;
               _visibleCount = _pageSize;
             }),
           ),
         ),
-        if (_query.trim().isNotEmpty)
+        if (_query.trim().isNotEmpty && _siteResults == null)
           Align(
             alignment: Alignment.centerLeft,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: TextButton.icon(
-                onPressed: _searchOnSite,
+                onPressed: _searchingSite ? null : _runUnifiedSearch,
                 icon: const Icon(Icons.travel_explore, size: 18),
                 label: Text('Chercher « ${_query.trim()} » sur tout le site'),
               ),
             ),
           ),
-        if (_linkedGenres.isNotEmpty)
+        if (_linkedGenres.isNotEmpty && _siteResults == null)
           SizedBox(
             height: 44,
             child: ListView(

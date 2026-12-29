@@ -105,7 +105,7 @@ Au push du tag `vX.Y.Z` sur GitHub, `release.yml` compile et publie automatiquem
 ## Structure du code (`lib/`)
 
 - `main.dart` — initialisation `media_kit`, `AppSettings`, `NotificationService`, splash screen, thème.
-- `main_screen.dart` — coque principale à 5 onglets : Catalogue (qui intègre aussi Recherche, Tags, Genres et Fournisseurs en sous-onglets), Favoris, Récents, M3U, Paramètres.
+- `main_screen.dart` — coque principale à 5 onglets : Catalogue (recherche unifiée locale + site dans une seule barre, et sous-onglets Tags, Genres et Fournisseurs), Favoris, Récents, M3U, Paramètres.
 - `models/` — `story.dart`, `episode.dart`, `catalog.dart`.
 - `services/` — `database_service.dart` (SQLite + sauvegarde), `nartodrama_service.dart` (extraction catalogue, détails, sections fournisseurs, épisodes, résolution d’URL), `notification_service.dart`, `app_settings.dart`, services favoris / progression / épisodes vus / cache.
 - `screens/` — vues catalogue (`home_screen.dart`), recherche (`search_screen.dart`), favoris, récents, détail histoire, lecteur (`player_screen.dart`), playlists M3U (`m3u_screen.dart`), paramètres (`settings_screen.dart`).
