@@ -9,7 +9,7 @@ sans les publicités du site**, grâce à la lecture directe des flux vidéo ave
 ## Fonctionnalités
 
 - **Catalogue hors-ligne d’abord (SQLite)** : chargé depuis la base locale, récupéré sur le site uniquement si la base est vide ou via le bouton de rafraîchissement (ou en tirant vers le bas). Tri alphabétique par défaut, filtre local par titre, tri au choix (titre, récent, nombre d’épisodes), taille de page réglable, défilement infini. Les histoires mises en favori quittent le catalogue pour n’apparaître que dans **Favoris** (une étoile les identifie).
-- **Recherche multicritère** : recherche textuelle, navigation par **fournisseurs** (sections propres à chaque fournisseur et pagination infinie par section), **tags** et **genres** (listes triées alphabétiquement).
+- **Recherche multicritère** (intégrée au Catalogue) : recherche textuelle, navigation par **fournisseurs** (sections propres à chaque fournisseur et pagination infinie par section), **tags** et **genres** (listes triées alphabétiquement).
 - **Fiche histoire** : image, résumé, nombre d’épisodes, tags / genres / fournisseur classés, bouton de mise à jour des données. Récupération d’un **seul épisode** à la demande ou de **tous les épisodes** en continu (mise à jour en temps réel de la liste, bouton *Stopper*). Export **M3U** automatique pour les favoris et export manuel à la demande.
 - **Favoris & notifications de nouveaux épisodes** :
   - Ajouter une histoire en favori (bouton étoile ou **appui long** sur une carte) lance la récupération de ses épisodes, puis affiche une notification une fois terminée.
@@ -105,7 +105,7 @@ Au push du tag `vX.Y.Z` sur GitHub, `release.yml` compile et publie automatiquem
 ## Structure du code (`lib/`)
 
 - `main.dart` — initialisation `media_kit`, `AppSettings`, `NotificationService`, splash screen, thème.
-- `main_screen.dart` — coque principale à 6 onglets : Catalogue, Recherche, Favoris, Récents, M3U, Paramètres.
+- `main_screen.dart` — coque principale à 5 onglets : Catalogue (qui intègre aussi Recherche, Tags, Genres et Fournisseurs en sous-onglets), Favoris, Récents, M3U, Paramètres.
 - `models/` — `story.dart`, `episode.dart`, `catalog.dart`.
 - `services/` — `database_service.dart` (SQLite + sauvegarde), `nartodrama_service.dart` (extraction catalogue, détails, sections fournisseurs, épisodes, résolution d’URL), `notification_service.dart`, `app_settings.dart`, services favoris / progression / épisodes vus / cache.
 - `screens/` — vues catalogue (`home_screen.dart`), recherche (`search_screen.dart`), favoris, récents, détail histoire, lecteur (`player_screen.dart`), playlists M3U (`m3u_screen.dart`), paramètres (`settings_screen.dart`).

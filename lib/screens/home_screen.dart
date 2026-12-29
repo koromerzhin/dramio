@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
@@ -11,6 +12,7 @@ import '../services/favorites_service.dart';
 import '../services/nartodrama_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
+import 'search_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -19,13 +21,18 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 5, vsync: this)
+    ..addListener(_onInnerTabChanged);
+  String _siteSearchQuery = '';
   int get _pageSize => AppSettings.instance.catalogPageSize.value;
   int _page = 1;
   late int _visibleCount = _pageSize;
   String _query = '';
   final TextEditingController _searchController = TextEditingController();
-  late final ScrollController _scrollController = ScrollController()..addListener(_onScroll);
+  late final ScrollController _scrollController = ScrollController()
+    ..addListener(_onScroll);
   bool _loadingStories = true;
   String? _error;
   List<Story> _stories = [];
@@ -47,6 +54,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (selectedStoryNotifier.value == null && mounted) {
       _reloadFromDb();
     }
+  }
+
+  void _onInnerTabChanged() {
+    if (mounted) setState(() {});
   }
 
   void _onDatabaseChanged() {
@@ -94,7 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
   List<Story> get _filteredStories {
     final q = _query.trim().toLowerCase();
     var base = _stories.where((s) {
-      if (_selectedGenre != null && !(_storyGenres[s.url]?.contains(_selectedGenre) ?? false)) {
+      if (_selectedGenre != null &&
+          !(_storyGenres[s.url]?.contains(_selectedGenre) ?? false)) {
         return false;
       }
       if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) return false;
@@ -103,10 +115,14 @@ class _HomeScreenState extends State<HomeScreen> {
     final list = base.toList();
     switch (AppSettings.instance.catalogSort.value) {
       case 'alpha':
-        list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        list.sort(
+          (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
+        );
         break;
       case 'episodes':
-        list.sort((a, b) => (b.episodeCount ?? 0).compareTo(a.episodeCount ?? 0));
+        list.sort(
+          (a, b) => (b.episodeCount ?? 0).compareTo(a.episodeCount ?? 0),
+        );
         break;
       case 'recent':
       default:
@@ -125,9 +141,8 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _stories[index] = story.copyWith(isFavorite: false);
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Retiré des favoris')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Retiré des favoris')));
     } else {
       await FavoritesService.add(story);
       if (!mounted) return;
@@ -137,14 +152,20 @@ class _HomeScreenState extends State<HomeScreen> {
         _visibleCount = _visibleCount.clamp(0, _stories.length).toInt();
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${story.title} ajouté aux favoris · récupération des épisodes…')),
+        SnackBar(
+          content: Text(
+            '${story.title} ajouté aux favoris · récupération des épisodes…',
+          ),
+        ),
       );
-      unawaited(FavoritesService.fetchAndStoreEpisodes(story).then((n) {
-        NotificationService.show(
-          title: 'Favori prêt : ${story.title}',
-          body: n > 0 ? '$n épisodes récupérés.' : 'Les données des épisodes n’ont pas pu être récupérées pour le moment.',
-        );
-      }));
+      unawaited(
+        FavoritesService.fetchAndStoreEpisodes(story).then((n) {
+          NotificationService.show(
+            title: 'Favori prêt : ${story.title}',
+            body: n > 0 ? '$n épisodes récupérés.' : 'Les données des épisodes n’ont pas pu être récupérées pour le moment.',
+          );
+        }),
+      );
     }
   }
 
@@ -164,7 +185,9 @@ class _HomeScreenState extends State<HomeScreen> {
       final rowHeight = cellWidth / 0.62 + 8;
       final offset = ((page - 1) * _pageSize ~/ cross) * rowHeight;
       _scrollController.animateTo(
-        offset.clamp(0.0, _scrollController.position.maxScrollExtent).toDouble(),
+        offset
+            .clamp(0.0, _scrollController.position.maxScrollExtent)
+            .toDouble(),
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeOut,
       );
@@ -173,6 +196,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _tabs.dispose();
     _dbReloadDebounce?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
@@ -205,7 +229,8 @@ class _HomeScreenState extends State<HomeScreen> {
           onProgress: (n, done, total) {
             if (!mounted) return;
             setState(() {
-              _catalogProgress = 'Import catalogue : $n histoires (genres $done/$total)…';
+              _catalogProgress =
+                  'Import catalogue : $n histoires (genres $done/$total)…';
             });
           },
         );
@@ -217,7 +242,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final catalog = await NartodramaService.fetchStories();
         await DatabaseService.instance.saveTaxonomy('tag', catalog.tags);
         await DatabaseService.instance.saveTaxonomy('genre', catalog.genres);
-        await DatabaseService.instance.saveTaxonomy('provider', catalog.providers);
+        await DatabaseService.instance.saveTaxonomy(
+          'provider',
+          catalog.providers,
+        );
         for (final s in catalog.stories) {
           await DatabaseService.instance.upsertStory(null, s);
         }
@@ -250,7 +278,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildPagedGrid() {
     return ListenableBuilder(
-      listenable: Listenable.merge([AppSettings.instance.catalogPageSize, AppSettings.instance.catalogSort]),
+      listenable: Listenable.merge([
+        AppSettings.instance.catalogPageSize,
+        AppSettings.instance.catalogSort,
+      ]),
       builder: (ctx, _) {
         final filtered = _filteredStories;
         final end = _visibleCount.clamp(0, filtered.length);
@@ -276,14 +307,19 @@ class _HomeScreenState extends State<HomeScreen> {
                           physics: const AlwaysScrollableScrollPhysics(),
                           children: const [
                             SizedBox(height: 160),
-                            Center(child: Text('Aucune histoire ne correspond à votre recherche')),
+                            Center(
+                              child: Text(
+                                'Aucune histoire ne correspond à votre recherche',
+                              ),
+                            ),
                           ],
                         )
                       : StoryGrid(
                           controller: _scrollController,
                           stories: shownStories,
                           onTap: (i) => _openStory(shownStories[i]),
-                          onLongPress: (i) => _toggleFavoriteFromGrid(shownStories[i]),
+                          onLongPress: (i) =>
+                              _toggleFavoriteFromGrid(shownStories[i]),
                         ),
                 ),
               ),
@@ -307,27 +343,55 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _searchOnSite() {
+    final q = _query.trim();
+    if (q.isEmpty) return;
+    setState(() => _siteSearchQuery = q);
+    _tabs.animateTo(1);
+  }
+
   @override
   Widget build(BuildContext context) {
+    final onCatalogTab = _tabs.index == 0;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Dramio'),
         actions: [
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.sort),
-            tooltip: 'Trier le catalogue',
-            initialValue: AppSettings.instance.catalogSort.value,
-            onSelected: (v) => AppSettings.instance.setCatalogSort(v),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'alpha', child: Text('Alphabétique (A → Z)')),
-              PopupMenuItem(value: 'recent', child: Text('Mises à jour récentes')),
-              PopupMenuItem(value: 'episodes', child: Text('Nombre d’épisodes')),
-            ],
-          ),
+          if (onCatalogTab)
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.sort),
+              tooltip: 'Trier le catalogue',
+              initialValue: AppSettings.instance.catalogSort.value,
+              onSelected: (v) => AppSettings.instance.setCatalogSort(v),
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'alpha',
+                  child: Text('Alphabétique (A → Z)'),
+                ),
+                PopupMenuItem(
+                  value: 'recent',
+                  child: Text('Mises à jour récentes'),
+                ),
+                PopupMenuItem(
+                  value: 'episodes',
+                  child: Text('Nombre d’épisodes'),
+                ),
+              ],
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: 'Mettre à jour le catalogue',
-            onPressed: _loadingStories ? null : () => _loadStories(force: true),
+            tooltip: onCatalogTab
+                ? 'Mettre à jour le catalogue'
+                : 'Retour au catalogue',
+            onPressed: _loadingStories && onCatalogTab
+                ? null
+                : () {
+                    if (!onCatalogTab) {
+                      _tabs.animateTo(0);
+                    } else {
+                      _loadStories(force: true);
+                    }
+                  },
           ),
           IconButton(
             icon: const Icon(Icons.help_outline),
@@ -337,13 +401,13 @@ class _HomeScreenState extends State<HomeScreen> {
               builder: (ctx) => AlertDialog(
                 title: const Text('Astuces'),
                 content: const Text(
+                  "• Sous-onglets Catalogue / Recherche / Tags / Genres / Fournisseurs : tout est réuni ici.\n"
                   "• Appui long sur une carte : ajouter/retirer des favoris.\n"
-                  "• Glisser gauche/droite : page suivante/précédente.\n"
-                  "• Défiler vers le bas : charger plus d’histoires.\n"
+                  "• Défiler vers le bas : charger plus d’histoires automatiquement.\n"
                   "• Tirer vers le bas : mettre à jour le catalogue.\n"
-                  "• Loupe / icône tri : filtrer par titre ou changer le tri.\n"
-                  "• Puces sous la recherche : filtrer par genre (l’import complet récupère plusieurs milliers d’histoires).\n"
-                  "• Glisser gauche/droite sur la barre du bas : changer d’onglet (Favoris, Récents, Paramètres : partout).",
+                  "• Loupe / icône tri : filtrer par titre (ou lancer la recherche sur tout le site) et changer le tri.\n"
+                  "• Puces de genre : filtrer les milliers d’histoires du catalogue local.\n"
+                  "• Glisser gauche/droite sur la barre du bas : changer d’onglet principal.",
                 ),
                 actions: [
                   TextButton(
@@ -355,115 +419,157 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ],
+        bottom: TabBar(
+          controller: _tabs,
+          isScrollable: true,
+          tabAlignment: TabAlignment.start,
+          tabs: const [
+            Tab(text: 'Catalogue'),
+            Tab(text: 'Recherche'),
+            Tab(text: 'Tags'),
+            Tab(text: 'Genres'),
+            Tab(text: 'Fournisseurs'),
+          ],
+        ),
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      body: TabBarView(
+        controller: _tabs,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Rechercher un titre dans le catalogue…',
-                prefixIcon: const Icon(Icons.search),
-                isDense: true,
-                border: const OutlineInputBorder(),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() {
-                            _query = '';
-                            _page = 1;
-                            _visibleCount = _pageSize;
-                          });
-                        },
-                      ),
+          _buildCatalogueTab(),
+          SearchSiteTab(query: _siteSearchQuery),
+          TagsExplorerTab(active: _tabs.index == 2),
+          GenresExplorerTab(active: _tabs.index == 3),
+          ProvidersExplorerTab(active: _tabs.index == 4),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCatalogueTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: TextField(
+            controller: _searchController,
+            decoration: InputDecoration(
+              hintText: 'Filtrer par titre dans le catalogue…',
+              prefixIcon: const Icon(Icons.search),
+              isDense: true,
+              border: const OutlineInputBorder(),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() {
+                          _query = '';
+                          _page = 1;
+                          _visibleCount = _pageSize;
+                        });
+                      },
+                    ),
+            ),
+            onSubmitted: (_) => _searchOnSite(),
+            onChanged: (v) => setState(() {
+              _query = v;
+              _page = 1;
+              _visibleCount = _pageSize;
+            }),
+          ),
+        ),
+        if (_query.trim().isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: TextButton.icon(
+                onPressed: _searchOnSite,
+                icon: const Icon(Icons.travel_explore, size: 18),
+                label: Text('Chercher « ${_query.trim()} » sur tout le site'),
               ),
-              onChanged: (v) => setState(() {
-                _query = v;
-                _page = 1;
-                _visibleCount = _pageSize;
-              }),
             ),
           ),
-          if (_linkedGenres.isNotEmpty)
-            SizedBox(
-              height: 44,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                children: [
+        if (_linkedGenres.isNotEmpty)
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: const Text('Tous'),
+                    selected: _selectedGenre == null,
+                    onSelected: (_) => _selectGenre(null),
+                  ),
+                ),
+                for (final g in _linkedGenres)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
-                      label: const Text('Tous'),
-                      selected: _selectedGenre == null,
-                      onSelected: (_) => _selectGenre(null),
+                      label: Text(g),
+                      selected: _selectedGenre == g,
+                      onSelected: (_) =>
+                          _selectGenre(_selectedGenre == g ? null : g),
                     ),
                   ),
-                  for (final g in _linkedGenres)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(g),
-                        selected: _selectedGenre == g,
-                        onSelected: (_) => _selectGenre(_selectedGenre == g ? null : g),
-                      ),
-                    ),
-                ],
-              ),
+              ],
             ),
-          if (_catalogProgress != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 4),
-                  Text(_catalogProgress!, style: Theme.of(context).textTheme.bodySmall),
-                ],
-              ),
+          ),
+        if (_catalogProgress != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const LinearProgressIndicator(),
+                const SizedBox(height: 4),
+                Text(
+                  _catalogProgress!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ),
-          if (_error != null) ...[
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                children: [
-                  Text(_error!, style: const TextStyle(color: Colors.red)),
-                  TextButton(
-                    onPressed: _loadingStories ? null : _loadStories,
-                    child: const Text('Réessayer'),
-                  ),
-                ],
-              ),
+          ),
+        if (_error != null) ...[
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+                TextButton(
+                  onPressed: _loadingStories ? null : _loadStories,
+                  child: const Text('Réessayer'),
+                ),
+              ],
             ),
-          ],
-          Expanded(
-            child: _loadingStories
-                ? const Center(child: CircularProgressIndicator())
-                : _stories.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('Aucune histoire dans le catalogue'),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: () => _loadStories(force: true),
-                          icon: const Icon(Icons.download),
-                          label: const Text('Récupérer le catalogue du site'),
-                        ),
-                      ],
-                    ),
-                  )
-                : _buildPagedGrid(),
           ),
         ],
-      ),
+        Expanded(
+          child: _loadingStories
+              ? const Center(child: CircularProgressIndicator())
+              : _stories.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('Aucune histoire dans le catalogue'),
+                      const SizedBox(height: 12),
+                      FilledButton.icon(
+                        onPressed: () => _loadStories(force: true),
+                        icon: const Icon(Icons.download),
+                        label: const Text('Récupérer le catalogue du site'),
+                      ),
+                    ],
+                  ),
+                )
+              : _buildPagedGrid(),
+        ),
+      ],
     );
   }
 }
