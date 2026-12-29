@@ -6,6 +6,7 @@ import 'services/app_settings.dart';
 import 'services/notification_service.dart';
 import 'services/share_link_service.dart';
 import 'services/theme_service.dart';
+import 'services/update_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,10 @@ void main() async {
   runApp(const DramioApp());
   NotificationService.init();
   ShareLinkService.instance.init();
+  Future.delayed(
+    const Duration(seconds: 3),
+    () => UpdateService.instance.checkInBackground(),
+  );
 }
 
 class DramioApp extends StatelessWidget {

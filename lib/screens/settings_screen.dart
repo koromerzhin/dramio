@@ -7,6 +7,7 @@ import '../services/database_service.dart';
 import '../services/favorites_service.dart';
 import '../services/notification_service.dart';
 import '../services/offline_download_service.dart';
+import '../services/update_service.dart';
 import 'downloads_screen.dart';
 import '../services/theme_service.dart';
 
@@ -21,6 +22,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _bgEnabled = true;
   bool _checking = false;
   String? _appVersionLabel;
+  bool _checkingUpdate = false;
+  AppUpdateInfo? _lastUpdateResult;
+  String? _updateError;
 
   @override
   void initState() {
@@ -28,12 +32,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     NotificationService.isBackgroundEnabled().then((v) {
       if (mounted) setState(() => _bgEnabled = v);
     });
-    AppSettings.getAppInfo().then((info) {
-      if (mounted) {
-        final code = info['versionCode'] ?? '';
-        setState(() => _appVersionLabel = code.isEmpty ? info['versionName'] : '${info['versionName']} ($code)');
-      }
+    UpdateService.instance.currentVersion().then((version) {
+      if (mounted) setState(() => _appVersionLabel = version);
     });
+  }
+
+  Future<void> _checkUpdates() async {
+    setState(() {
+      _checkingUpdate = true;
+      _updateError = null;
+    });
+    try {
+      final info = await UpdateService.instance.checkForUpdate();
+      if (!mounted) return;
+      setState(() => _lastUpdateResult = info);
+    } catch (e) {
+      if (!mounted) return;
+      setState(
+        () => _updateError = e.toString().replaceFirst('Exception: ', ''),
+      );
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
   }
 
   String _intervalLabel(int m) {
@@ -50,29 +70,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(found.isEmpty
-              ? 'Aucun nouvel épisode trouvé dans les favoris.'
-              : '${found.length} favori(s) ont de nouveaux épisodes.'),
+          content: Text(
+            found.isEmpty
+                ? 'Aucun nouvel épisode trouvé dans les favoris.'
+                : '${found.length} favori(s) ont de nouveaux épisodes.',
+          ),
         ),
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Vérification échouée : $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Vérification échouée : $e')));
       }
     } finally {
       if (mounted) setState(() => _checking = false);
     }
   }
 
-  Future<bool> _confirm(BuildContext context, String title, {String confirmLabel = 'Confirmer', bool irreversible = true}) async {
+  Future<bool> _confirm(
+    BuildContext context,
+    String title, {
+    String confirmLabel = 'Confirmer',
+    bool irreversible = true,
+  }) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(title),
-        content: Text(irreversible ? 'Cette action est irréversible.' : 'Voulez-vous continuer ?'),
+        content: Text(
+          irreversible
+              ? 'Cette action est irréversible.'
+              : 'Voulez-vous continuer ?',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(confirmLabel)),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(confirmLabel),
+          ),
         ],
       ),
     );
@@ -81,11 +119,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _toast(BuildContext context, String message) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
-  Future<void> _clear(BuildContext context, String title, Future<void> Function() action, String message) async {
+  Future<void> _clear(
+    BuildContext context,
+    String title,
+    Future<void> Function() action,
+    String message,
+  ) async {
     if (!await _confirm(context, title, confirmLabel: 'Vider')) return;
     await action();
     DatabaseService.changeNotifier.value++;
@@ -125,9 +169,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _header(String title) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
-      );
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold)),
+  );
 
   Widget _dropdown<T>({
     required String label,
@@ -139,8 +183,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: DropdownButtonFormField<T>(
         initialValue: value,
-        decoration: InputDecoration(labelText: label, border: const OutlineInputBorder()),
-        items: options.map((o) => DropdownMenuItem<T>(value: o.$1, child: Text(o.$2))).toList(),
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        items: options
+            .map((o) => DropdownMenuItem<T>(value: o.$1, child: Text(o.$2)))
+            .toList(),
         onChanged: (v) {
           if (v != null) onChanged(v);
         },
@@ -249,7 +298,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _header('Notifications'),
               SwitchListTile(
                 title: const Text('Nouveaux épisodes en arrière-plan'),
-                subtitle: Text('Vérifie les favoris ${_intervalLabel(settings.checkMinutes.value)}, même application fermée'),
+                subtitle: Text(
+                  'Vérifie les favoris ${_intervalLabel(settings.checkMinutes.value)}, même application fermée',
+                ),
                 value: _bgEnabled,
                 onChanged: (v) {
                   setState(() => _bgEnabled = v);
@@ -266,23 +317,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   (180, 'Toutes les 3 heures'),
                   (1440, 'Une fois par jour'),
                 ],
-                onChanged: (v) => NotificationService.setCheckIntervalMinutes(v),
+                onChanged: (v) =>
+                    NotificationService.setCheckIntervalMinutes(v),
               ),
               ListTile(
                 title: const Text('Vérifier les favoris maintenant'),
-                subtitle: const Text('Recherche les nouveaux épisodes et met à jour les badges'),
+                subtitle: const Text(
+                  'Recherche les nouveaux épisodes et met à jour les badges',
+                ),
                 trailing: _checking
-                    ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
                     : const Icon(Icons.notifications_active_outlined),
                 onTap: _checking ? null : _runCheckNow,
               ),
               ListTile(
                 leading: const Icon(Icons.notification_add_outlined),
                 title: const Text('Envoyer une notification de test'),
-                subtitle: const Text('Vérifie que les notifications s’affichent bien'),
+                subtitle: const Text(
+                  'Vérifie que les notifications s’affichent bien',
+                ),
                 onTap: () async {
                   await NotificationService.requestPermission();
-                  await NotificationService.show(title: 'Dramio', body: 'Notifications activées et fonctionnelles !');
+                  await NotificationService.show(
+                    title: 'Dramio',
+                    body: 'Notifications activées et fonctionnelles !',
+                  );
                 },
               ),
               const Divider(),
@@ -291,19 +354,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ListTile(
                   leading: const Icon(Icons.save_outlined),
                   title: const Text('Exporter la base de données'),
-                  subtitle: const Text('Enregistre une copie .db où vous voulez'),
+                  subtitle: const Text(
+                    'Enregistre une copie .db où vous voulez',
+                  ),
                   onTap: () => _exportDb(context),
                 ),
                 ListTile(
                   leading: const Icon(Icons.restore_outlined),
                   title: const Text('Restaurer une sauvegarde'),
-                  subtitle: const Text('Remplace la base actuelle par un fichier .db'),
+                  subtitle: const Text(
+                    'Remplace la base actuelle par un fichier .db',
+                  ),
                   onTap: () => _importDb(context),
                 ),
               ] else
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 16),
-                  child: Text('La sauvegarde par fichier est disponible sur Android (base Linux : showdrama.db dans Documents).'),
+                  child: Text(
+                    'La sauvegarde par fichier est disponible sur Android (base Linux : showdrama.db dans Documents).',
+                  ),
                 ),
               const Divider(),
               _header('Données'),
@@ -311,12 +380,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: const Icon(Icons.delete_sweep),
                 title: const Text('Vider les favoris'),
                 subtitle: const Text('Supprime tous les favoris enregistrés'),
-                onTap: () => _clear(ctx, 'Vider les favoris ?', FavoritesService.clear, 'Favoris vidés'),
+                onTap: () => _clear(
+                  ctx,
+                  'Vider les favoris ?',
+                  FavoritesService.clear,
+                  'Favoris vidés',
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.history),
                 title: const Text('Vider l’historique'),
-                subtitle: const Text('Supprime les histoires consultées récemment'),
+                subtitle: const Text(
+                  'Supprime les histoires consultées récemment',
+                ),
                 onTap: () => _clear(ctx, 'Vider l’historique ?', () async {
                   final db = await DatabaseService.instance.db;
                   await db.delete('recents');
@@ -325,11 +401,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ListTile(
                 leading: const Icon(Icons.video_library_outlined),
                 title: const Text('Vider le cache des épisodes'),
-                subtitle: const Text('Supprime les URLs d’épisodes téléchargées'),
-                onTap: () => _clear(ctx, 'Vider le cache des épisodes ?', () async {
-                  final db = await DatabaseService.instance.db;
-                  await db.delete('episodes');
-                }, 'Cache des épisodes vidé'),
+                subtitle: const Text(
+                  'Supprime les URLs d’épisodes téléchargées',
+                ),
+                onTap: () =>
+                    _clear(ctx, 'Vider le cache des épisodes ?', () async {
+                      final db = await DatabaseService.instance.db;
+                      await db.delete('episodes');
+                    }, 'Cache des épisodes vidé'),
               ),
               ListTile(
                 leading: const Icon(Icons.play_arrow_outlined),
@@ -345,19 +424,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: const Icon(Icons.offline_pin_outlined),
                 title: const Text('Téléchargements hors-ligne'),
                 subtitle: const Text('Voir et gérer les épisodes téléchargés'),
-                onTap: () => Navigator.of(ctx).push(MaterialPageRoute(builder: (_) => const DownloadsScreen())),
+                onTap: () => Navigator.of(ctx).push(
+                  MaterialPageRoute(builder: (_) => const DownloadsScreen()),
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.delete_sweep_outlined),
                 title: const Text('Vider les téléchargements hors-ligne'),
-                subtitle: const Text('Supprime tous les fichiers vidéo téléchargés'),
-                onTap: () => _clear(ctx, 'Supprimer tous les épisodes téléchargés ?', OfflineDownloadService.instance.clearAll, 'Téléchargements supprimés'),
+                subtitle: const Text(
+                  'Supprime tous les fichiers vidéo téléchargés',
+                ),
+                onTap: () => _clear(
+                  ctx,
+                  'Supprimer tous les épisodes téléchargés ?',
+                  OfflineDownloadService.instance.clearAll,
+                  'Téléchargements supprimés',
+                ),
               ),
               ListTile(
                 leading: const Icon(Icons.delete_forever, color: Colors.red),
-                title: const Text('Vider toute la base de données', style: TextStyle(color: Colors.red)),
-                subtitle: const Text('Tout supprime ; le catalogue sera retéléchargé depuis le site'),
-                onTap: () => _clear(ctx, 'Vider toute la base de données ?', DatabaseService.instance.clearAll, 'Base de données vidée'),
+                title: const Text(
+                  'Vider toute la base de données',
+                  style: TextStyle(color: Colors.red),
+                ),
+                subtitle: const Text(
+                  'Tout supprime ; le catalogue sera retéléchargé depuis le site',
+                ),
+                onTap: () => _clear(
+                  ctx,
+                  'Vider toute la base de données ?',
+                  DatabaseService.instance.clearAll,
+                  'Base de données vidée',
+                ),
               ),
               const Divider(),
               _header('À propos'),
@@ -366,6 +464,59 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: const Text('Dramio'),
                 subtitle: Text('Version ${_appVersionLabel ?? '…'}'),
               ),
+              ListTile(
+                leading: _checkingUpdate
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
+                    : const Icon(Icons.system_update),
+                title: const Text('Vérifier les mises à jour'),
+                subtitle: const Text(
+                  'Vérifie sur GitHub si une nouvelle version existe',
+                ),
+                enabled: !_checkingUpdate,
+                onTap: _checkingUpdate ? null : _checkUpdates,
+              ),
+              if (_updateError != null)
+                ListTile(
+                  dense: true,
+                  leading: Icon(
+                    Icons.error_outline,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: Text(
+                    _updateError!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              if (_lastUpdateResult != null && _updateError == null)
+                ListTile(
+                  leading: Icon(
+                    _lastUpdateResult!.isNewer
+                        ? Icons.new_releases
+                        : Icons.check_circle,
+                    color: _lastUpdateResult!.isNewer
+                        ? Colors.amber.shade700
+                        : Colors.green,
+                  ),
+                  title: Text(
+                    _lastUpdateResult!.isNewer
+                        ? 'Nouvelle version disponible : ${_lastUpdateResult!.tagName}'
+                        : 'Application à jour (version ${_lastUpdateResult!.currentVersion})',
+                  ),
+                  subtitle: _lastUpdateResult!.isNewer
+                      ? const Text('Ouvrir la release sur GitHub')
+                      : null,
+                  onTap: _lastUpdateResult!.isNewer
+                      ? () => UpdateService.instance.openReleaseUrl(
+                          _lastUpdateResult!.releaseUrl,
+                        )
+                      : null,
+                ),
               const SizedBox(height: 24),
             ],
           );

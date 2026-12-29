@@ -13,6 +13,7 @@ import '../services/nartodrama_service.dart';
 import '../services/share_link_service.dart';
 import '../widgets/story_card.dart';
 import '../services/story_navigation.dart';
+import '../services/update_service.dart';
 import 'search_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -587,13 +588,43 @@ class _HomeScreenState extends State<HomeScreen>
           ],
         ),
       ),
-      body: TabBarView(
-        controller: _tabs,
+      body: Column(
         children: [
-          _buildCatalogueTab(),
-          TagsExplorerTab(active: _tabs.index == 1),
-          GenresExplorerTab(active: _tabs.index == 2),
-          ProvidersExplorerTab(active: _tabs.index == 3),
+          ValueListenableBuilder<AppUpdateInfo?>(
+            valueListenable: UpdateService.instance.availableUpdate,
+            builder: (context, update, _) {
+              if (update == null) return const SizedBox.shrink();
+              return MaterialBanner(
+                leading: const Icon(Icons.system_update),
+                content: Text(
+                  'Nouvelle version ${update.tagName} disponible sur GitHub',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => UpdateService.instance.openReleaseUrl(
+                      update.releaseUrl,
+                    ),
+                    child: const Text('Ouvrir'),
+                  ),
+                  TextButton(
+                    onPressed: UpdateService.instance.clearBanner,
+                    child: const Text('Plus tard'),
+                  ),
+                ],
+              );
+            },
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabs,
+              children: [
+                _buildCatalogueTab(),
+                TagsExplorerTab(active: _tabs.index == 1),
+                GenresExplorerTab(active: _tabs.index == 2),
+                ProvidersExplorerTab(active: _tabs.index == 3),
+              ],
+            ),
+          ),
         ],
       ),
     );

@@ -107,6 +107,15 @@ class MainActivity : FlutterActivity() {
                         result.success(mapOf("versionName" to "1.0.0", "versionCode" to ""))
                     }
                 }
+                "openUrl" -> {
+                    try {
+                        val target = call.argument<String>("url") ?: ""
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(target)))
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("OPEN_URL_FAILED", e.message, null)
+                    }
+                }
                 "exportDatabase" -> {
                     val dbPath = call.argument<String>("dbPath") ?: ""
                     if (pendingDbActionResult != null) { result.error("busy", "Action en cours", null); return@setMethodCallHandler }
