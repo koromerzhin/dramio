@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import '../models/catalog.dart';
 import '../models/episode.dart';
 import '../models/story.dart';
 import 'genre_mapper.dart';
@@ -299,6 +300,81 @@ class DatabaseService {
     if (effectiveTags.isNotEmpty) {
       await _linkTaxonomy(database, story.url, tags: effectiveTags, replace: false);
     }
+  }
+
+  /// Importe un lot de cartes de catalogue en UNE transaction (préserve favoris,
+  /// description, compte d'épisodes et tags déjà connus). Met à jour les genres liés.
+  Future<int> upsertCatalogCards(List<CatalogCard> cards) async {
+    if (cards.isEmpty) return 0;
+    final database = await db;
+    final existingRows = await database.query('stories');
+    final existing = {for (final r in existingRows) r['url'] as String: r};
+    final now = DateTime.now().millisecondsSinceEpoch;
+
+    final mergedByUrl = <String, CatalogCard>{};
+    for (final c in cards) {
+      mergedByUrl[c.story.url] = mergedByUrl[c.story.url]?.merge(c) ?? c;
+    }
+
+    await database.transaction((txn) async {
+      final batch = txn.batch();
+      for (final entry in mergedByUrl.entries) {
+        final url = entry.key;
+        final c = entry.value;
+        final s = c.story;
+        final old = existing[url];
+        final oldTags = (old?['tags'] == null)
+            ? const <String>[]
+            : (jsonDecode(old!['tags'] as String) as List).cast<String>();
+        final tagSet = <String>{
+          ...oldTags,
+          ...c.tags.map((t) => t.replaceFirst('#', '').trim()),
+        }..remove('');
+        final tags = tagSet.toList();
+        batch.insert('stories', {
+          'url': url,
+          'title': s.title.isNotEmpty ? s.title : (old?['title'] ?? ''),
+          'image_url': s.imageUrl.isNotEmpty ? s.imageUrl : (old?['image_url'] ?? ''),
+          'description': old?['description'],
+          'tags': jsonEncode(tags),
+          'episode_count': s.episodeCount ?? (old?['episode_count'] as int?),
+          'is_favorite': old?['is_favorite'] ?? (s.isFavorite ? 1 : 0),
+          'detail_loaded': old?['detail_loaded'] ?? 0,
+          'has_new_episode': old?['has_new_episode'] ?? 0,
+          'updated_at': old?['updated_at'] ?? now,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+
+        for (final g in c.genres) {
+          batch.insert('taxonomy', {'kind': 'genre', 'name': g}, conflictAlgorithm: ConflictAlgorithm.ignore);
+          batch.insert('story_taxonomy', {'story_url': url, 'kind': 'genre', 'name': g}, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+        for (final t in tags) {
+          batch.insert('taxonomy', {'kind': 'tag', 'name': t}, conflictAlgorithm: ConflictAlgorithm.ignore);
+          batch.insert('story_taxonomy', {'story_url': url, 'kind': 'tag', 'name': t}, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      }
+      await batch.commit(noResult: true);
+    });
+    changeNotifier.value++;
+    return mergedByUrl.length;
+  }
+
+  Future<Map<String, Set<String>>> getStoryGenresMap() async {
+    final database = await db;
+    final rows = await database.query('story_taxonomy', columns: ['story_url', 'name'], where: 'kind = ?', whereArgs: ['genre']);
+    final out = <String, Set<String>>{};
+    for (final r in rows) {
+      out.putIfAbsent(r['story_url'] as String, () => <String>{}).add(r['name'] as String);
+    }
+    return out;
+  }
+
+  Future<List<String>> getLinkedGenres() async {
+    final database = await db;
+    final rows = await database.rawQuery(
+      "SELECT DISTINCT name FROM story_taxonomy WHERE kind = 'genre' ORDER BY name COLLATE NOCASE ASC",
+    );
+    return rows.map((r) => r['name'] as String).toList();
   }
 
   // --- Tags, genres, fournisseurs ---

@@ -1139,6 +1139,120 @@ function genericDesc(title) { return title + '. Plateforme gratuite pour dramas 
     return linked;
   }
 
+  // ---------- Import du catalogue local complet (/genre/<slug>?page=N) ----------
+  static Future<int>? _localCatalogRunning;
+
+  /// Parse les cartes `<article data-watch-url=".../detail/watch/<slug>" ...>` d'une page.
+  static List<CatalogCard> parseCatalogCards(String html) {
+    final labelByGenreSlug = {for (final e in GenreMapper.slugs.entries) e.value: e.key};
+    final artRe = RegExp(r'<article\b([^>]*data-watch-url="([^"]+)"[^>]*)>([\s\S]*?)</article>');
+    final out = <CatalogCard>[];
+    for (final m in artRe.allMatches(html)) {
+      final attrs = m.group(1)!;
+      final rawUrl = _decodeEntities(m.group(2)!);
+      final inner = m.group(3)!;
+      final wm = RegExp(r'/detail/watch/([^/?]+)').firstMatch(rawUrl);
+      if (wm == null) continue; // ignore les cartes /search/import fournisseur
+      final slug = wm.group(1)!;
+      final watchUrl = 'https://nartodrama.com/detail/watch/$slug?lang=fr-FR';
+
+      final titleAttr = RegExp(r'data-movie-title="([^"]*)"').firstMatch(attrs)?.group(1);
+      final h3 = RegExp(r'<h3[^>]*>([\s\S]*?)</h3>').firstMatch(inner)?.group(1);
+      final rawTitle = titleAttr ?? (h3 != null ? h3.replaceAll(RegExp(r'<[^>]+>'), '') : slug.replaceAll('-', ' '));
+      final title = _decodeEntities(rawTitle.trim());
+      if (title.isEmpty) continue;
+
+      final imgMatch = RegExp(r'<img[^>]*\bsrc="([^"]+)"').firstMatch(inner)?.group(1) ?? '';
+      var imageUrl = _decodeEntities(imgMatch);
+      if (imageUrl.startsWith('/')) imageUrl = 'https://nartodrama.com$imageUrl';
+
+      final epStr = RegExp(r'episode-badge[^>]*>\s*(?:Ép|Ep)\s*(\d+)', caseSensitive: false).firstMatch(inner)?.group(1);
+      final epCount = int.tryParse(epStr ?? '');
+
+      final genreSet = <String>{};
+      for (final gm in RegExp(r'href="[^"]*/genre/([a-z0-9\-]+)[^"]*"').allMatches(inner)) {
+        final label = labelByGenreSlug[gm.group(1)];
+        if (label != null) genreSet.add(label);
+      }
+      final tagSet = <String>{};
+      for (final tm in RegExp(r'class="([^"]*\bmovie-tag\b[^"]*)"[^>]*>([^<]*)<').allMatches(inner)) {
+        if (tm.group(1)!.contains('movie-genre')) continue;
+        final t = _decodeEntities(tm.group(2)!.replaceFirst('#', '').trim());
+        if (t.isNotEmpty) tagSet.add(t);
+      }
+
+      final genres = genreSet.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      final tags = tagSet.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      _indexedGenresBySlug.putIfAbsent(slug, () => <String>{}).addAll(genres);
+      out.add(CatalogCard(
+        story: Story(title: title, imageUrl: imageUrl, url: watchUrl, episodeCount: epCount, tags: tags),
+        genres: genres,
+        tags: tags,
+      ));
+    }
+    return out;
+  }
+
+  /// Récupère [pagesPerGenre] pages par genre local (genres de GenreMapper.slugs, hors Adult) et les insère en base
+  /// par lots au fil de l'eau. Retourne le nombre d'histoires distinctes importées.
+  static Future<int> fetchLocalCatalog({
+    int pagesPerGenre = 10,
+    void Function(int totalImported, int genresDone, int totalGenres)? onProgress,
+  }) {
+    if (_localCatalogRunning != null) return _localCatalogRunning!;
+    final run = _runLocalCatalog(pagesPerGenre: pagesPerGenre, onProgress: onProgress)
+        .whenComplete(() => _localCatalogRunning = null);
+    _localCatalogRunning = run;
+    return run;
+  }
+
+  static Future<int> _runLocalCatalog({
+    required int pagesPerGenre,
+    void Function(int totalImported, int genresDone, int totalGenres)? onProgress,
+  }) async {
+    final db = DatabaseService.instance;
+    await db.saveTaxonomy('genre', GenreMapper.slugs.keys);
+    final allImported = <String>{};
+    final entries = GenreMapper.slugs.entries.toList();
+
+    for (var gi = 0; gi < entries.length; gi++) {
+      final entry = entries[gi];
+      final pages = List<int>.generate(pagesPerGenre, (i) => i + 1);
+      final genreCards = <String, CatalogCard>{};
+      var failedPages = 0;
+
+      for (var i = 0; i < pages.length; i += 4) {
+        final batch = pages.sublist(i, (i + 4).clamp(0, pages.length));
+        final results = await Future.wait(batch.map((p) => httpGetHtml(
+              'https://nartodrama.com/genre/${entry.value}?lang=fr-FR&page=$p',
+            )));
+        for (final html in results) {
+          if (html == null || !html.contains('data-watch-url')) {
+            failedPages++;
+            continue;
+          }
+          for (final c in parseCatalogCards(html)) {
+            genreCards[c.story.url] = genreCards[c.story.url]?.merge(c) ?? c;
+          }
+        }
+        // Si un batch complet échoue (réseau coupé / blocage), on passe au genre suivant.
+        if (results.every((r) => r == null)) break;
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+
+      if (genreCards.isNotEmpty) {
+        await db.upsertCatalogCards(genreCards.values.toList());
+        allImported.addAll(genreCards.keys);
+      }
+      onProgress?.call(allImported.length, gi + 1, entries.length);
+      if (failedPages == pagesPerGenre) {
+        // Toutes les pages du genre ont échoué : petit délai avant de continuer.
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+    return allImported.length;
+  }
+
   static String _decodeEntities(String s) => s
       .replaceAll('&amp;', '&')
       .replaceAll('&quot;', '"')

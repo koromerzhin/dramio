@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../models/catalog.dart';
 import '../models/story.dart';
 import '../services/app_settings.dart';
 import '../services/database_service.dart';
@@ -28,6 +29,11 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _loadingStories = true;
   String? _error;
   List<Story> _stories = [];
+  Map<String, Set<String>> _storyGenres = {};
+  List<String> _linkedGenres = [];
+  String? _selectedGenre;
+  String? _catalogProgress;
+  Timer? _dbReloadDebounce;
 
   @override
   void initState() {
@@ -39,29 +45,62 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _onStoryClosed() {
     if (selectedStoryNotifier.value == null && mounted) {
-      _loadStories();
+      _reloadFromDb();
     }
   }
 
   void _onDatabaseChanged() {
-    if (mounted) _loadStories();
+    _dbReloadDebounce?.cancel();
+    _dbReloadDebounce = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) _reloadFromDb();
+    });
+  }
+
+  Future<void> _reloadFromDb() async {
+    final cached = await DatabaseService.instance.getStories();
+    final genresMap = await DatabaseService.instance.getStoryGenresMap();
+    final linkedGenres = await DatabaseService.instance.getLinkedGenres();
+    if (!mounted) return;
+    final filtered = cached.where((s) => !s.isFavorite).toList();
+    setState(() {
+      _stories = filtered;
+      _storyGenres = genresMap;
+      _linkedGenres = linkedGenres;
+      if (_selectedGenre != null && !linkedGenres.contains(_selectedGenre)) {
+        _selectedGenre = null;
+      }
+      _loadingStories = false;
+    });
+  }
+
+  void _selectGenre(String? genre) {
+    setState(() {
+      _selectedGenre = genre;
+      _page = 1;
+      _visibleCount = _pageSize;
+    });
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter < 300 &&
-        _visibleCount < _stories.length) {
+    final total = _filteredStories.length;
+    if (_scrollController.position.extentAfter < 300 && _visibleCount < total) {
       setState(() {
-        _visibleCount = (_visibleCount + _pageSize).clamp(0, _stories.length);
+        _visibleCount = (_visibleCount + _pageSize).clamp(0, total);
       });
     }
   }
 
   List<Story> get _filteredStories {
     final q = _query.trim().toLowerCase();
-    final list = q.isEmpty
-        ? List<Story>.from(_stories)
-        : _stories.where((s) => s.title.toLowerCase().contains(q)).toList();
+    var base = _stories.where((s) {
+      if (_selectedGenre != null && !(_storyGenres[s.url]?.contains(_selectedGenre) ?? false)) {
+        return false;
+      }
+      if (q.isNotEmpty && !s.title.toLowerCase().contains(q)) return false;
+      return true;
+    });
+    final list = base.toList();
     switch (AppSettings.instance.catalogSort.value) {
       case 'alpha':
         list.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
@@ -134,6 +173,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _dbReloadDebounce?.cancel();
     _scrollController.dispose();
     _searchController.dispose();
     selectedStoryNotifier.removeListener(_onStoryClosed);
@@ -147,72 +187,58 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadStories({bool force = false}) async {
+    if (!force) {
+      await _reloadFromDb();
+      if (_stories.isNotEmpty) return;
+    }
+    final hadData = _stories.isNotEmpty;
     setState(() {
-      _loadingStories = true;
+      _loadingStories = !hadData;
       _error = null;
+      _catalogProgress = 'Import du catalogue complet…';
     });
     try {
-      if (!force) {
-        final cached = await DatabaseService.instance.getStories();
-        if (cached.isNotEmpty) {
-          if (!mounted) return;
-          final filtered = cached.where((s) => !s.isFavorite).toList();
-          setState(() {
-            _stories = filtered;
-            _page = 1;
-            _visibleCount = _pageSize;
-          });
-          return;
+      // 1. Catalogue local riche via HTTP (/genre/<slug> pages 1..10, genres, nb épisodes, affiches).
+      try {
+        await NartodramaService.fetchLocalCatalog(
+          pagesPerGenre: 10,
+          onProgress: (n, done, total) {
+            if (!mounted) return;
+            setState(() {
+              _catalogProgress = 'Import catalogue : $n histoires (genres $done/$total)…';
+            });
+          },
+        );
+      } catch (e) {
+        debugPrint('local catalog import failed: $e');
+      }
+      // 2. Enrichissement page d'accueil (dernières sorties, fournisseurs, tags globaux) — best effort.
+      try {
+        final catalog = await NartodramaService.fetchStories();
+        await DatabaseService.instance.saveTaxonomy('tag', catalog.tags);
+        await DatabaseService.instance.saveTaxonomy('genre', catalog.genres);
+        await DatabaseService.instance.saveTaxonomy('provider', catalog.providers);
+        for (final s in catalog.stories) {
+          await DatabaseService.instance.upsertStory(null, s);
         }
-      }
-      final catalog = await NartodramaService.fetchStories();
-      if (!mounted) return;
-      await DatabaseService.instance.saveTaxonomy('tag', catalog.tags);
-      await DatabaseService.instance.saveTaxonomy('genre', catalog.genres);
-      await DatabaseService.instance.saveTaxonomy(
-        'provider',
-        catalog.providers,
-      );
-      final urls = catalog.stories.map((s) => s.url).toSet();
-      for (final s in catalog.stories) {
-        await DatabaseService.instance.upsertStory(null, s);
-      }
-      for (final entry in catalog.storyGenres.entries.where(
-        (e) => urls.contains(e.key),
-      )) {
-        await DatabaseService.instance.linkStoryTaxonomy(
-          entry.key,
-          genres: entry.value,
-        );
-      }
-      for (final entry in catalog.storyProviders.entries.where(
-        (e) => urls.contains(e.key),
-      )) {
-        await DatabaseService.instance.linkStoryTaxonomy(
-          entry.key,
-          providers: entry.value,
-        );
-      }
-      final favUrls = (await DatabaseService.instance.getFavorites())
-          .map((s) => s.url)
-          .toSet();
-      if (!mounted) return;
-      final fresh = (await DatabaseService.instance.getStories())
-          .where((s) => !favUrls.contains(s.url))
-          .toList();
-      if (!mounted) return;
-      setState(() {
-        _stories = fresh.isNotEmpty ? fresh : catalog.stories.where((s) => !favUrls.contains(s.url)).toList();
-        _page = 1;
-        _visibleCount = _pageSize;
-      });
-    } catch (e) {
-      if (mounted) {
-        setState(() => _error = e.toString());
+        await DatabaseService.instance.upsertCatalogCards([
+          for (final s in catalog.stories)
+            CatalogCard(
+              story: s,
+              genres: catalog.storyGenres[s.url] ?? const [],
+            ),
+        ]);
+      } catch (e) {
+        debugPrint('homepage catalog fetch failed: $e');
       }
     } finally {
       if (mounted) {
-        setState(() => _loadingStories = false);
+        setState(() {
+          _catalogProgress = null;
+          _loadingStories = false;
+          _page = 1;
+        });
+        await _reloadFromDb();
       }
     }
   }
@@ -316,6 +342,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   "• Défiler vers le bas : charger plus d’histoires.\n"
                   "• Tirer vers le bas : mettre à jour le catalogue.\n"
                   "• Loupe / icône tri : filtrer par titre ou changer le tri.\n"
+                  "• Puces sous la recherche : filtrer par genre (l’import complet récupère plusieurs milliers d’histoires).\n"
                   "• Glisser gauche/droite sur la barre du bas : changer d’onglet (Favoris, Récents, Paramètres : partout).",
                 ),
                 actions: [
@@ -362,6 +389,45 @@ class _HomeScreenState extends State<HomeScreen> {
               }),
             ),
           ),
+          if (_linkedGenres.isNotEmpty)
+            SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: const Text('Tous'),
+                      selected: _selectedGenre == null,
+                      onSelected: (_) => _selectGenre(null),
+                    ),
+                  ),
+                  for (final g in _linkedGenres)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(g),
+                        selected: _selectedGenre == g,
+                        onSelected: (_) => _selectGenre(_selectedGenre == g ? null : g),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          if (_catalogProgress != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const LinearProgressIndicator(),
+                  const SizedBox(height: 4),
+                  Text(_catalogProgress!, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
           if (_error != null) ...[
             Padding(
               padding: const EdgeInsets.all(12),
@@ -380,7 +446,20 @@ class _HomeScreenState extends State<HomeScreen> {
             child: _loadingStories
                 ? const Center(child: CircularProgressIndicator())
                 : _stories.isEmpty
-                ? const Center(child: Text('Aucune histoire trouvée'))
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text('Aucune histoire dans le catalogue'),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          onPressed: () => _loadStories(force: true),
+                          icon: const Icon(Icons.download),
+                          label: const Text('Récupérer le catalogue du site'),
+                        ),
+                      ],
+                    ),
+                  )
                 : _buildPagedGrid(),
           ),
         ],

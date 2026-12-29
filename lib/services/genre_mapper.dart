@@ -26,7 +26,6 @@ class GenreMapper {
     'War': 'war',
     'Short': 'short',
     'History': 'history',
-    'Adult': 'adult',
   };
 
   static const Map<String, String> _aliases = {
@@ -86,8 +85,6 @@ class GenreMapper {
     'history': 'History',
     'histoire': 'History',
     'historia': 'History',
-    'adult': 'Adult',
-    'adulte': 'Adult',
   };
 
   static String normalize(String input) {
