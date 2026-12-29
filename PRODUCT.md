@@ -27,10 +27,9 @@ Used on desktop (Linux primary, Windows) and Android. Playback happens in a medi
 - Extraction bypasses Cloudflare Turnstile via Playwright (Linux) / HeadlessInAppWebView (others); headless Chromium alone fails.
 - Direct MP4 `play_url` obtained from the site's `refresh-source` API after fetching an `rs_ctx` token.
 - Video playback via media_kit.
-- No automated tests; verification is `flutter analyze` + `flutter build linux`.
+- Verification is `flutter analyze`, `flutter test` and `flutter build linux` (CI in `.github/workflows/ci.yml`).
 - Extraction is slow (~1.5 min for 46 episodes; ~6 s for the home catalog).
-- Node/Playwright/Chromium paths are hardcoded candidates in `lib/services/nartodrama_service.dart`.
-- `extract-m3u.js` is reference-only; extraction logic lives in Dart.
+- Node/Playwright/Chromium paths are hardcoded candidates in `lib/services/nartodrama_service.dart`; extraction logic lives in Dart.
 
 ## Brand Commitments
 

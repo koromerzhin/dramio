@@ -36,7 +36,7 @@ npm run release:dry      # aperçu sans rien modifier
 ## Extraction gotchas
 
 - Cloudflare Turnstile: headless Chromium alone fails; Playwright (Node) succeeds. Keep this split.
-- Linux: generated Playwright script written to a temp file at runtime (`_extractWithNodeRuntime` / `_fetchStoriesWithNode`), run via `node`. No committed Node file — extraction logic lives in Dart. Do not re-add `extract-m3u.js` as a runtime dependency (it is reference-only / historical).
+- Linux: generated Playwright script written to a temp file at runtime (`_extractWithNodeRuntime` / `_fetchStoriesWithNode`), run via `node`. No committed Node file — extraction logic lives in Dart. All extraction logic lives in Dart (the historical `extract-m3u.js` CLI was removed).
 - Other platforms: `HeadlessInAppWebView` (flutter_inappwebview).
 - Node/Playwright/Chromium paths are hardcoded candidates in `nartodrama_service.dart` (codex runtime, retroverse node_modules, ms-playwright caches). If extraction fails with "playwright not found" / "node not found", check those candidate paths before changing logic.
 - Linux extraction is slow (~1.5 min for 46 episodes); home catalog fetch ~6s.

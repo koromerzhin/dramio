@@ -24,15 +24,6 @@ flutter pub get
 flutter run -d linux   # ou android, windows
 ```
 
-## Extracteur CLI (historique)
-
-Le script `extract-m3u.js` (Node + Playwright) reste disponible pour générer
-des playlists M3U :
-
-```bash
-node extract-m3u.js "https://nartodrama.com/detail/watch/<slug>[/<ep>][?lang=fr-FR]" [sortie.m3u]
-```
-
 ## Remarque
 
 Les vidéos sont sous droits d'auteur : respecter les conditions d'utilisation du site.
