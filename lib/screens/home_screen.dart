@@ -187,7 +187,7 @@ class _HomeScreenState extends State<HomeScreen>
       final width = MediaQuery.of(context).size.width;
       final cross = StoryGrid.crossAxisCountFor(width);
       final cellWidth = (width - 16 - (cross - 1) * 8) / cross;
-      final rowHeight = cellWidth / 0.62 + 8;
+      final rowHeight = cellWidth / 0.72 + 8;
       final offset = ((page - 1) * _pageSize ~/ cross) * rowHeight;
       _scrollController.animateTo(
         offset

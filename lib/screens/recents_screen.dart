@@ -54,7 +54,9 @@ class _RecentsScreenState extends State<RecentsScreen> {
   Future<void> _enrich() async {
     for (var i = 0; i < _stories.length; i++) {
       final s = _stories[i];
-      if (s.description != null && s.tags.isNotEmpty && s.episodeCount != null) {
+      if (s.description != null &&
+          s.tags.isNotEmpty &&
+          s.episodeCount != null) {
         continue;
       }
       try {
@@ -111,7 +113,7 @@ class _RecentsScreenState extends State<RecentsScreen> {
                       padding: const EdgeInsets.all(8),
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: _crossAxisCount(context),
-                        childAspectRatio: 0.62,
+                        childAspectRatio: 0.72,
                         crossAxisSpacing: 8,
                         mainAxisSpacing: 8,
                       ),
